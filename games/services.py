@@ -34,7 +34,7 @@ from games.models import ChatMessage, Game, Move, UserRating
 
 # Functions use in consumers.py connect
 @database_sync_to_async
-def connect_player_to_game(game_id: int, user: CustomUser):
+def connect_player_to_game(game_id: int, user: CustomUser) -> None:
     """
     Checks if provided game exist and whether user belongs to this game.
 
@@ -87,7 +87,7 @@ def connect_player_to_game(game_id: int, user: CustomUser):
 
 
 # Functions use in consumers.py receive
-def validate_action(body: dict, game: Game, user: CustomUser) -> dict:
+def validate_action(body: dict) -> dict:
     """
     Players can send nine types of requests to the server during a game:
 
@@ -205,7 +205,6 @@ def _check_game_status(action: str, game: Game) -> None:
 
     if game.status not in allowed_status[action]:
         raise InvalidGameStatus
-    return
 
 
 def create_chat_message(message: str, game: Game, user: CustomUser) -> None:
@@ -220,21 +219,26 @@ def create_chat_message(message: str, game: Game, user: CustomUser) -> None:
     )
 
 
-def surrender_the_game(game: Game, user: CustomUser) -> None:
+def surrender_the_game(game_id: int, user: CustomUser) -> None:
     """
     Finish the game, player who sent body with "resign" type lost it.
     """
-    game.status = Game.Status.FINISHED
-    game.finished_at = timezone.now()
-    # checks player's color
-    is_white = user == game.white_player
-    # Player's opponent win the game
-    game.result = Game.Result.BLACK_WON if is_white else Game.Result.WHITE_WON
-    game.reason = Game.Reason.SURRENDER
-    game.save()
+    with transaction.atomic():
+        # Locks game to prevent case when both players will want to resign the same game at the same time
+        game = Game.objects.select_for_update().get(pk=game_id)
+        _check_game_status("resign", game)
 
-    # Updates players ratings
-    change_players_ratings_after_game(game)
+        # checks player's color
+        is_white = user == game.white_player
+        # Player's opponent win the game
+        game.result = Game.Result.BLACK_WON if is_white else Game.Result.WHITE_WON
+        game.reason = Game.Reason.SURRENDER
+        game.status = Game.Status.FINISHED
+        game.finished_at = timezone.now()
+        game.save()
+
+        # Updates players ratings
+        change_players_ratings_after_game(game)
 
 
 def draw_offer(game_id: int, user: CustomUser) -> None:
@@ -258,7 +262,6 @@ def draw_offer(game_id: int, user: CustomUser) -> None:
 
         game.draw_offered_by = Game.DrawOfferedBy.WHITE if is_white else Game.DrawOfferedBy.BLACK
         game.save()
-        return
 
 
 def draw_accept(game_int: int, user: CustomUser) -> None:
@@ -289,7 +292,6 @@ def draw_accept(game_int: int, user: CustomUser) -> None:
 
         # Updates players ratings
         change_players_ratings_after_game(game)
-        return
 
 
 def draw_reject(game_id: int, user: CustomUser) -> None:
@@ -315,7 +317,6 @@ def draw_reject(game_id: int, user: CustomUser) -> None:
 
         game.draw_offered_by = None
         game.save()
-        return
 
 
 def rematch_offer(game_id: int, user: CustomUser) -> None:
@@ -337,7 +338,6 @@ def rematch_offer(game_id: int, user: CustomUser) -> None:
         is_white = user == game.white_player
         game.rematch_offered_by = Game.RematchState.OFFERED_BY_WHITE if is_white else Game.RematchState.OFFERED_BY_BLACK
         game.save()
-        return
 
 
 def remach_reject(game_id: int, user: CustomUser) -> None:
@@ -371,7 +371,6 @@ def remach_reject(game_id: int, user: CustomUser) -> None:
                 raise NotOpponentRematchOffer
         game.rematch_offered_by = Game.RematchState.REJECTED
         game.save()
-        return
 
 
 def rematch_accept_and_create_new_game(previous_game_id: int, user: CustomUser) -> int:
@@ -471,7 +470,7 @@ def get_current_turn_player(game: Game) -> CustomUser:
         return game.black_player
 
 
-def check_or_update_time(game_id: int, user: CustomUser):
+def check_or_update_time(game_id: int, user: CustomUser) -> None:
     """
     Checks if user does not exceed time limit at game.
     If yes game is over and user lose it if no subtracts time that user spend
@@ -728,4 +727,3 @@ def player_disconnect_from_game(user: CustomUser, game: Game) -> None:
         game.black_connected = False
         game.black_disconnected_deadline = now + timedelta(seconds=30)
     game.save()
-    return

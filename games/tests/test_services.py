@@ -124,21 +124,37 @@ def test_create_chat_message(test_game):
 
 
 # Tests for 'surrender_the_game' function
-def test_surrender_the_game_white_gave_up(test_game):
-    surrender_the_game(test_game, test_game.white_player)
-    assert test_game.status == Game.Status.FINISHED
-    assert test_game.reason == Game.Reason.SURRENDER
-    # Black should win because white conceding the game
-    assert test_game.result == Game.Result.BLACK_WON
-    assert test_game.finished_at is not None
+@pytest.mark.parametrize(
+    "game_status",
+    [
+        pytest.param(Game.Status.FINISHED, id="Game with status is FINISHED"),
+        pytest.param(Game.Status.WAITING, id="Game with status is FINISHED"),
+    ],
+)
+def test_surrender_the_game_invalid_status(test_game, game_status):
+    test_game.status = game_status
+    test_game.save()
+    with pytest.raises(InvalidGameStatus):
+        surrender_the_game(test_game.id, test_game.white_player)
 
 
-def test_surrender_the_game_black_gave_up(test_game):
-    surrender_the_game(test_game, test_game.black_player)
+@pytest.mark.parametrize(
+    "player_color, expected_result",
+    [
+        pytest.param("white", Game.Result.BLACK_WON, id="White resigned the game"),
+        pytest.param("black", Game.Result.WHITE_WON, id="Black resigned the game"),
+    ],
+)
+def test_surrender_the_game_white_gave_up(player_color, expected_result, test_game):
+    if player_color == "white":
+        user = test_game.white_player
+    else:
+        user = test_game.black_player
+    surrender_the_game(test_game.id, user)
+    test_game.refresh_from_db()
+    assert test_game.result == expected_result
     assert test_game.status == Game.Status.FINISHED
     assert test_game.reason == Game.Reason.SURRENDER
-    # White should win because black conceding the game
-    assert test_game.result == Game.Result.WHITE_WON
     assert test_game.finished_at is not None
 
 

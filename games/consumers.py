@@ -132,7 +132,7 @@ class GamesConsumer(AsyncWebsocketConsumer):
 
         # Checks if player provided correct action
         try:
-            body = validate_action(data, game, user)
+            body = validate_action(data)
         except InvalidAction:
             await self.send(text_data=json.dumps({"error": "Invalid action"}))
             return
@@ -141,18 +141,20 @@ class GamesConsumer(AsyncWebsocketConsumer):
             return
 
         # Taking player who has already turn
-        current_player = await database_sync_to_async(get_current_turn_player)(game)
         if body["type"] == "resign":
-            await database_sync_to_async(surrender_the_game)(game, current_player)
+            try:
+                await database_sync_to_async(surrender_the_game)(game.id, user)
 
-            # Revoke the stale task from the previous move, if one is pending.
-            if game.pending_timeout_task_id:
-                AsyncResult(game.pending_timeout_task_id).revoke()
+                # Revoke the stale task from the previous move, if one is pending.
+                if game.pending_timeout_task_id:
+                    AsyncResult(game.pending_timeout_task_id).revoke()
 
-            await self.channel_layer.group_send(
-                f"game_{self.game_id}",
-                {"type": "game_ended", "content": {"result": game.result, "reason": "surrender"}},
-            )
+                await self.channel_layer.group_send(
+                    f"game_{self.game_id}",
+                    {"type": "game_ended", "content": {"result": game.result, "reason": "surrender"}},
+                )
+            except InvalidGameStatus:
+                await self.send(text_data=json.dumps({"error": "Invalid game status"}))
             return
 
         # Sending draw offer to the opponent
@@ -227,6 +229,8 @@ class GamesConsumer(AsyncWebsocketConsumer):
             )
             return
 
+        # Taking player who has already turn
+        current_player = await database_sync_to_async(get_current_turn_player)(game)
         if body["type"] == "move":
             if current_player != user:
                 await self.send(text_data=json.dumps({"error": "Now is not your turn"}))
