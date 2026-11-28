@@ -8,14 +8,14 @@ from django.utils import timezone
 
 from accounts.models import CustomUser
 from games.exceptions import (
-    DrawOfferAlreadyExists,
-    DrawOfferNotFound,
     GameDoesNotExist,
     IllegalChessMove,
     InvalidAction,
+    InvalidGameStatus,
     InvalidMoveFormat,
     NotOpponentDrawOffer,
     NotOpponentRematchOffer,
+    OpponentAlreadySentDrawOffer,
     PlayerDoesNotBelongToGameError,
     PlayersAlreadyInGame,
     TheGameIsFinished,
@@ -25,6 +25,9 @@ from games.exceptions import (
     TheRematchOfferAlreadySent,
     TheRematchOfferNotSent,
     TooLongMessage,
+    YouAlreadySentDrawOffer,
+    YouCantAcceptYourOwnDrawOffer,
+    YouCantRejectYourOwnDrawOffer,
 )
 from games.models import ChatMessage, Game, Move, UserRating
 
@@ -86,23 +89,26 @@ def connect_player_to_game(game_id: int, user: CustomUser):
 # Functions use in consumers.py receive
 def validate_action(body: dict, game: Game, user: CustomUser) -> dict:
     """
-    Players can send six types of requests to the server during a game:
+    Players can send nine types of requests to the server during a game:
 
     - move: The player wants to make a move. Requires "from_square" and
       "to_square" fields.
     - resign: The player wants to resign the game. No additional fields
       are required.
-    - draw_offer: The player wants to offer a draw to the opponent.
-      The "draw_offered_by" field in the game must be None.
-      No additional fields are required.
-    - draw_accept: The player who received a draw offer accepts it.
-      The "draw_offered_by" field in the game must contain the opponent's
-      color. No additional fields are required.
-    - draw_reject: The player who received a draw offer rejects it.
-      The "draw_offered_by" field in the game must contain the opponent's
-      color. No additional fields are required.
     - chat: The player wants to send a chat message to the opponent.
       The "text" field is required.
+    - draw_offer: The player wants to offer a draw to the opponent.
+      No additional fields are required.
+    - draw_accept: The player who received a draw offer accepts it.
+      No additional fields are required.
+    - draw_reject: The player who received a draw offer rejects it.
+      No additional fields are required.
+    - remach_draw: The player wants to send a remach offer to his opponent.
+      No additional fields are required.
+    - remach_accept: The player who received a remach offer accepts it.
+      No additional fields are required.
+    - remach_reject: The player who received a remach offer rejects it.
+      No additional fields are required.
 
     Important: This function does not create or changes anything it only valid types and then others
     functions will manage this types and do rest.
@@ -117,7 +123,17 @@ def validate_action(body: dict, game: Game, user: CustomUser) -> dict:
 
     action_type = body["type"].lower()
 
-    allowed_type = ("move", "resign", "draw_offer", "draw_accept", "draw_reject", "chat")
+    allowed_type = (
+        "move",
+        "resign",
+        "draw_offer",
+        "draw_accept",
+        "draw_reject",
+        "chat",
+        "remach_offer",
+        "remach_accept",
+        "remach_reject",
+    )
     if action_type not in allowed_type:
         raise InvalidAction
 
@@ -146,34 +162,57 @@ def validate_action(body: dict, game: Game, user: CustomUser) -> dict:
             raise TooLongMessage
 
     # In this types body must contain only type filed
-    if action_type in ("resign", "draw_offer", "draw_accept", "draw_reject"):
+    if action_type in (
+        "resign",
+        "draw_offer",
+        "draw_accept",
+        "draw_reject",
+        "remach_offer",
+        "remach_accept",
+        "remach_reject",
+    ):
         if len(body) != 1:
             raise InvalidAction
 
-    # Field "draw_offered_by" must be None if the player want offer draw to the opponent
-    if action_type == "draw_offer":
-        if game.draw_offered_by:
-            raise DrawOfferAlreadyExists
-
-    # Checks if filed "draw_offered_by" is user's opponent's color
-    if action_type in ("draw_accept", "draw_reject"):
-        if not game.draw_offered_by:
-            raise DrawOfferNotFound
-        is_white = user == game.white_player
-        if is_white:
-            if game.draw_offered_by == game.DrawOfferedBy.WHITE:
-                raise NotOpponentDrawOffer
-        else:
-            if game.draw_offered_by == game.DrawOfferedBy.BLACK:
-                raise NotOpponentDrawOffer
-
     return body
+
+
+def _check_game_status(action: str, game: Game) -> None:
+    """
+    Check that 'action' is allowed for the current status of provided game.
+
+    Must be called inside transaction.atomic(), right after the game row has
+    been fetched with select_for_update(). Only then is game.status fresh
+    and guaranteed not to change.
+
+    action is assumed to be already validated by validate_action
+    (known type, required fields), so it is not checked again here.
+
+    Raises:
+    InvalidGameStatus: if the action is not allowed in the current status.
+    """
+    allowed_status = {
+        "move": Game.Status.IN_PROGRESS,
+        "resign": Game.Status.IN_PROGRESS,
+        "draw_offer": Game.Status.IN_PROGRESS,
+        "draw_accept": Game.Status.IN_PROGRESS,
+        "draw_reject": Game.Status.IN_PROGRESS,
+        "chat": [Game.Status.IN_PROGRESS, Game.Status.FINISHED],
+        "remach_offer": Game.Status.FINISHED,
+        "remach_accept": Game.Status.FINISHED,
+        "remach_reject": Game.Status.FINISHED,
+    }
+
+    if game.status not in allowed_status[action]:
+        raise InvalidGameStatus
+    return
 
 
 def create_chat_message(message: str, game: Game, user: CustomUser) -> None:
     """
     Creates ChatMessage modle inside the game.
     """
+    _check_game_status("chat", game)
     ChatMessage.objects.create(
         message=message,
         game=game,
@@ -198,39 +237,85 @@ def surrender_the_game(game: Game, user: CustomUser) -> None:
     change_players_ratings_after_game(game)
 
 
-def draw_offer(game: Game, user: CustomUser) -> None:
+def draw_offer(game_id: int, user: CustomUser) -> None:
     """
     Sets up filed "draw_offered_by" in the game as player's color who sent body with "draw_offer" type.
+    To send draw_offer the game must be IN_PROGRESS and filed "draw_offered_by" must be empty otherwise it
+    means that player's opponent already sent draw_offer or our player already sent draw_offer.
     """
-    is_white = user == game.white_player
-    game.draw_offered_by = game.DrawOfferedBy.WHITE if is_white else game.DrawOfferedBy.BLACK
-    game.save()
+    with transaction.atomic():
+        # Locks the game to prevent case when both players will send draw_offer at the same time
+        game = Game.objects.select_for_update().get(pk=game_id)
+        _check_game_status("draw_offer", game)
+
+        is_white = user == game.white_player
+        # field "draw_offered_by" must be empty to send draw offer
+        if game.draw_offered_by:
+            player_color = Game.DrawOfferedBy.WHITE if is_white else Game.DrawOfferedBy.BLACK
+            if game.draw_offered_by == player_color:
+                raise YouAlreadySentDrawOffer
+            raise OpponentAlreadySentDrawOffer
+
+        game.draw_offered_by = Game.DrawOfferedBy.WHITE if is_white else Game.DrawOfferedBy.BLACK
+        game.save()
+        return
 
 
-def draw_accept(game: Game) -> None:
+def draw_accept(game_int: int, user: CustomUser) -> None:
     """
-    Finishes the game as draw. Assumes the accepting player and the
-    existence of a pending draw offer have already been validated
-    in validate_action.
+    User can accept draw offer only if the game have status "IN_PROGRESS" and field "draw_offered_by" is set up as opposite color
+    for the user who tires to accept it. If "draw_offered_by" is WHITE only black player can accept it and vice versa.
     """
-    game.status = Game.Status.FINISHED
-    game.result = Game.Result.DRAW
-    game.reason = Game.Reason.DRAW_ACCEPTED
-    game.finished_at = timezone.now()
-    game.save()
+    with transaction.atomic():
+        # Locks game to prevent case when the user will try to accept and reject draw offer at the same time
+        game = Game.objects.select_for_update().get(pk=game_int)
+        _check_game_status("draw_accept", game)
 
-    # Updates players ratings
-    change_players_ratings_after_game(game)
+        if not game.draw_offered_by:
+            raise NotOpponentDrawOffer
+
+        is_white = user == game.white_player
+
+        # User can't accept his own draw offer
+        player_color = Game.DrawOfferedBy.WHITE if is_white else Game.DrawOfferedBy.BLACK
+        if game.draw_offered_by == player_color:
+            raise YouCantAcceptYourOwnDrawOffer
+
+        game.status = Game.Status.FINISHED
+        game.result = Game.Result.DRAW
+        game.reason = Game.Reason.DRAW_ACCEPTED
+        game.finished_at = timezone.now()
+        game.save()
+
+        # Updates players ratings
+        change_players_ratings_after_game(game)
+        return
 
 
-def draw_reject(game: Game) -> None:
+def draw_reject(game_id: int, user: CustomUser) -> None:
     """
-    Sets up filed "draw_offered_by" again as "None". Assumes that rejecting
-    player and if he is able to reject the draw offer have already been validated.
-    in validate_action.
+    User can reject draw offer only if the game status is "IN_PROGRESS" and field "draw_offered_by" is set up as opposite
+    color for the user who tires to reject it. If "draw_offered_by" is WHITE only black player can reject it and vice versa.
     """
-    game.draw_offered_by = None
-    game.save()
+    with transaction.atomic():
+        # Locks game to prevent case when the user will try to accept and reject draw offer at the same time
+        game = Game.objects.select_for_update().get(pk=game_id)
+
+        _check_game_status("draw_reject", game)
+
+        if not game.draw_offered_by:
+            raise NotOpponentDrawOffer
+
+        is_white = user == game.white_player
+
+        # User can't accept his own draw offer
+        player_color = Game.DrawOfferedBy.WHITE if is_white else Game.DrawOfferedBy.BLACK
+        if game.draw_offered_by == player_color:
+            raise YouCantRejectYourOwnDrawOffer
+
+        game.draw_offered_by = None
+        game.save()
+        return
 
 
 def rematch_offer(game_id: int, user: CustomUser) -> None:

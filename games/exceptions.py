@@ -2,7 +2,11 @@ class InvalidAction(Exception):
     pass
 
 
-class DrawOfferAlreadyExists(Exception):
+class YouAlreadySentDrawOffer(Exception):
+    pass
+
+
+class OpponentAlreadySentDrawOffer(Exception):
     pass
 
 
@@ -14,11 +18,23 @@ class NotOpponentDrawOffer(Exception):
     pass
 
 
+class YouCantAcceptYourOwnDrawOffer(Exception):
+    pass
+
+
+class YouCantRejectYourOwnDrawOffer(Exception):
+    pass
+
+
 class ExceededTimeError(Exception):
     pass
 
 
 class PlayerDoesNotBelongToGameError(Exception):
+    pass
+
+
+class InvalidGameStatus(Exception):
     pass
 
 
