@@ -103,7 +103,7 @@ def validate_action(body: dict) -> dict:
       No additional fields are required.
     - draw_reject: The player who received a draw offer rejects it.
       No additional fields are required.
-    - remach_draw: The player wants to send a remach offer to his opponent.
+    - remach_offer: The player wants to send a remach offer to his opponent.
       No additional fields are required.
     - remach_accept: The player who received a remach offer accepts it.
       No additional fields are required.

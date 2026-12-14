@@ -66,7 +66,7 @@ def test_validate_action_valid_body(test_game, body):
     """
 
     # If body is correct function should return it without any error
-    result = validate_action(body, test_game, test_game.white_player)
+    result = validate_action(body)
     assert result == body
 
 
@@ -81,7 +81,7 @@ def test_validate_action_valid_body(test_game, body):
 )
 def test_validate_action_invalid_body_format(test_game, body, expected_error):
     with pytest.raises(expected_error):
-        validate_action(body, test_game, test_game.white_player)
+        validate_action(body)
 
 
 @pytest.mark.parametrize(
@@ -112,7 +112,7 @@ def test_validate_action_invalid_body_format(test_game, body, expected_error):
 def test_validate_action_invalid_body(test_game, body, expected_error):
 
     with pytest.raises(expected_error):
-        validate_action(body, test_game, test_game.white_player)
+        validate_action(body)
 
 
 # Test for 'create_chat_message' function
