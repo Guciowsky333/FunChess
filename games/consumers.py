@@ -5,16 +5,19 @@ from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
 
 from games.exceptions import (
-    DrawOfferAlreadyExists,
-    DrawOfferNotFound,
     GameDoesNotExist,
     IllegalChessMove,
     InvalidAction,
+    InvalidGameStatus,
     InvalidMoveFormat,
     NotOpponentDrawOffer,
+    OpponentAlreadySentDrawOffer,
     PlayerDoesNotBelongToGameError,
     TheGameIsFinished,
     TooLongMessage,
+    YouAlreadySentDrawOffer,
+    YouCantAcceptYourOwnDrawOffer,
+    YouCantRejectYourOwnDrawOffer,
 )
 from games.models import Game
 from games.services import (
@@ -129,7 +132,7 @@ class GamesConsumer(AsyncWebsocketConsumer):
 
         # Checks if player provided correct action
         try:
-            body = validate_action(data, game, user)
+            body = validate_action(data)
         except InvalidAction:
             await self.send(text_data=json.dumps({"error": "Invalid action"}))
             return
@@ -137,70 +140,83 @@ class GamesConsumer(AsyncWebsocketConsumer):
             await self.send(text_data=json.dumps({"error": "Your message is too long max is 500 characters"}))
             return
 
-        except DrawOfferAlreadyExists:
-            await self.send(text_data=json.dumps({"error": "Draw offer has already been sent"}))
-            return
-        except NotOpponentDrawOffer:
-            await self.send(
-                text_data=json.dumps({"error": "Your opponent didn't send draw offer,you can't accept your own offer"})
-            )
-            return
-        except DrawOfferNotFound:
-            await self.send(
-                text_data=json.dumps(
-                    {"error": "Your opponent didn't send draw offer, you can't accept not existing offer"}
-                )
-            )
-            return
-
         # Taking player who has already turn
-        current_player = await database_sync_to_async(get_current_turn_player)(game)
         if body["type"] == "resign":
-            await database_sync_to_async(surrender_the_game)(game, current_player)
+            try:
+                await database_sync_to_async(surrender_the_game)(game.id, user)
 
-            # Revoke the stale task from the previous move, if one is pending.
-            if game.pending_timeout_task_id:
-                AsyncResult(game.pending_timeout_task_id).revoke()
+                # Revoke the stale task from the previous move, if one is pending.
+                if game.pending_timeout_task_id:
+                    AsyncResult(game.pending_timeout_task_id).revoke()
 
-            await self.channel_layer.group_send(
-                f"game_{self.game_id}",
-                {"type": "game_ended", "content": {"result": game.result, "reason": "surrender"}},
-            )
+                await self.channel_layer.group_send(
+                    f"game_{self.game_id}",
+                    {"type": "game_ended", "content": {"result": game.result, "reason": "surrender"}},
+                )
+            except InvalidGameStatus:
+                await self.send(text_data=json.dumps({"error": "Invalid game status"}))
             return
 
         # Sending draw offer to the opponent
         if body["type"] == "draw_offer":
-            await database_sync_to_async(draw_offer)(game, current_player)
-            await self.channel_layer.group_send(
-                f"game_{self.game_id}",
-                {"type": "notify_opponent", "content": {"player_id": self.scope["user"].id, "type": "draw_offered"}},
-            )
+            try:
+                await database_sync_to_async(draw_offer)(game.id, user)
+                await self.channel_layer.group_send(
+                    f"game_{self.game_id}",
+                    {
+                        "type": "notify_opponent",
+                        "content": {"player_id": self.scope["user"].id, "type": "draw_offered"},
+                    },
+                )
+            except OpponentAlreadySentDrawOffer:
+                await self.send(text_data=json.dumps({"error": "Your opponent has already sent you a draw offer."}))
+            except YouAlreadySentDrawOffer:
+                await self.send(text_data=json.dumps({"error": "You already sent draw offer."}))
+            except InvalidGameStatus:
+                await self.send(text_data=json.dumps({"error": "Invalid game status"}))
             return
 
         # Rejecting draw offer
         if body["type"] == "draw_reject":
-            await database_sync_to_async(draw_reject)(game)
-            await self.channel_layer.group_send(
-                f"game_{self.game_id}",
-                {
-                    "type": "notify_opponent",
-                    "content": {"player_id": self.scope["user"].id, "type": "draw_offer_rejected"},
-                },
-            )
+            try:
+                await database_sync_to_async(draw_reject)(game.id, user)
+                await self.channel_layer.group_send(
+                    f"game_{self.game_id}",
+                    {
+                        "type": "notify_opponent",
+                        "content": {"player_id": self.scope["user"].id, "type": "draw_offer_rejected"},
+                    },
+                )
+            except NotOpponentDrawOffer:
+                await self.send(text_data=json.dumps({"error": "Your opponent didn't send a draw offer."}))
+            except YouCantRejectYourOwnDrawOffer:
+                await self.send(text_data=json.dumps({"error": "You can't reject your own draw offer."}))
+            except InvalidGameStatus:
+                await self.send(text_data=json.dumps({"error": "Invalid game status"}))
+
             return
 
         # Accepting draw offer the game is finished as draw
         if body["type"] == "draw_accept":
-            await database_sync_to_async(draw_accept)(game)
+            try:
+                await database_sync_to_async(draw_accept)(game.id, user)
 
-            # Revoke the stale task from the previous move, if one is pending.
-            if game.pending_timeout_task_id:
-                AsyncResult(game.pending_timeout_task_id).revoke()
+                # Revoke the stale task from the previous move, if one is pending.
+                if game.pending_timeout_task_id:
+                    AsyncResult(game.pending_timeout_task_id).revoke()
 
-            await self.channel_layer.group_send(
-                f"game_{self.game_id}",
-                {"type": "game_ended", "content": {"result": game.result, "reason": "draw_accepted"}},
-            )
+                await self.channel_layer.group_send(
+                    f"game_{self.game_id}",
+                    {"type": "game_ended", "content": {"result": game.result, "reason": "draw_accepted"}},
+                )
+            except NotOpponentDrawOffer:
+                await self.send(text_data=json.dumps({"error": "Your opponent didn't send a draw offer."}))
+            except YouCantAcceptYourOwnDrawOffer:
+                await self.send(text_data=json.dumps({"error": "You can't accept your own draw offer."}))
+
+            except InvalidGameStatus:
+                await self.send(text_data=json.dumps({"error": "Invalid game status"}))
+
             return
 
         # Sends message to all players
@@ -213,6 +229,8 @@ class GamesConsumer(AsyncWebsocketConsumer):
             )
             return
 
+        # Taking player who has already turn
+        current_player = await database_sync_to_async(get_current_turn_player)(game)
         if body["type"] == "move":
             if current_player != user:
                 await self.send(text_data=json.dumps({"error": "Now is not your turn"}))

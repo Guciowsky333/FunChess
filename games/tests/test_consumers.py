@@ -266,10 +266,13 @@ async def test_receive_draw_offer_reject(connected_players):
 
     game, white_rating, black_rating, white_communicator, black_communicator = connected_players
     game.draw_offered_by = Game.DrawOfferedBy.WHITE
+
     await database_sync_to_async(game.save)()
 
     # Only black can reject offer from white and only when filed "draw_offered_by" is not empty
+
     await black_communicator.send_to(text_data=json.dumps({"type": "draw_reject"}))
+
     response = await white_communicator.receive_from()
     data = json.loads(response)
     assert data["player_id"] == black_communicator.scope["user"].id

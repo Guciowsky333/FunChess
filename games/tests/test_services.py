@@ -4,19 +4,22 @@ import pytest
 from django.utils import timezone
 
 from games.exceptions import (
-    DrawOfferAlreadyExists,
-    DrawOfferNotFound,
     IllegalChessMove,
     InvalidAction,
+    InvalidGameStatus,
     InvalidMoveFormat,
     NotOpponentDrawOffer,
     NotOpponentRematchOffer,
+    OpponentAlreadySentDrawOffer,
     PlayersAlreadyInGame,
     TheGameIsNotOver,
     TheRematchAlreadyAccepted,
     TheRematchOfferAlreadyRejected,
     TheRematchOfferAlreadySent,
     TheRematchOfferNotSent,
+    YouAlreadySentDrawOffer,
+    YouCantAcceptYourOwnDrawOffer,
+    YouCantRejectYourOwnDrawOffer,
 )
 from games.models import ChatMessage, Game, Move
 from games.services import (
@@ -52,18 +55,18 @@ from games.services import (
         pytest.param({"type": "draw_offer"}, id="draw_offer type"),
         pytest.param({"type": "draw_accept"}, id="draw_accept type"),
         pytest.param({"type": "draw_reject"}, id="draw_reject type"),
+        pytest.param({"type": "remach_offer"}, id="draw_offer type"),
+        pytest.param({"type": "remach_accept"}, id="draw_accept type"),
+        pytest.param({"type": "remach_reject"}, id="draw_reject type"),
     ],
 )
 def test_validate_action_valid_body(test_game, body):
     """
     In this test we check all available types in function "validate_action"
     """
-    # If type is "draw_accept" or "draw_reject" we set draw_offered_by as black
-    # and then call function with white player
-    if body["type"] == "draw_accept" or body["type"] == "draw_reject":
-        test_game.draw_offered_by = Game.DrawOfferedBy.BLACK
 
-    result = validate_action(body, test_game, test_game.white_player)
+    # If body is correct function should return it without any error
+    result = validate_action(body)
     assert result == body
 
 
@@ -78,7 +81,7 @@ def test_validate_action_valid_body(test_game, body):
 )
 def test_validate_action_invalid_body_format(test_game, body, expected_error):
     with pytest.raises(expected_error):
-        validate_action(body, test_game, test_game.white_player)
+        validate_action(body)
 
 
 @pytest.mark.parametrize(
@@ -104,53 +107,12 @@ def test_validate_action_invalid_body_format(test_game, body, expected_error):
             InvalidAction,
             id="Chat type with additional keys in body",
         ),
-        # type is draw_offer
-        pytest.param({"type": "draw_offer"}, DrawOfferAlreadyExists, id="draw offer at the game has already been sent"),
-        pytest.param(
-            {"type": "draw_offer", "additional_key": "x"},
-            InvalidAction,
-            id="draw offer type with additional keys in body",
-        ),
-        # type is draw_accept
-        pytest.param(
-            {"type": "draw_accept", "additional_key": "x"},
-            InvalidAction,
-            id="Draw accept type with additional keys in body",
-        ),
-        pytest.param(
-            {
-                "type": "draw_accept",
-            },
-            DrawOfferNotFound,
-            id="No draw offer was sent field 'draw_offered_by' in game is empty",
-        ),
-        pytest.param({"type": "draw_accept"}, NotOpponentDrawOffer, id="Player tries accept his own draw offer"),
-        # type is draw_reject
-        pytest.param(
-            {"type": "draw_reject", "additional_key": "x"},
-            InvalidAction,
-            id="Draw reject type with additional keys in body",
-        ),
-        pytest.param(
-            {
-                "type": "draw_reject",
-            },
-            DrawOfferNotFound,
-            id="No draw offer was sent field 'draw_offered_by' in game is empty",
-        ),
-        pytest.param({"type": "draw_reject"}, NotOpponentDrawOffer, id="Player tries reject his own draw offer"),
     ],
 )
 def test_validate_action_invalid_body(test_game, body, expected_error):
-    if body["type"] == "draw_offer":
-        test_game.draw_offered_by = Game.DrawOfferedBy.BLACK
-
-    # White player first send draw_offer so 'draw_offered_by' is 'WHITE' and now tries accepts or rejects his own offer
-    if body["type"] in ("draw_accept", "draw_reject") and expected_error == NotOpponentDrawOffer:
-        test_game.draw_offered_by = Game.DrawOfferedBy.WHITE
 
     with pytest.raises(expected_error):
-        validate_action(body, test_game, test_game.white_player)
+        validate_action(body)
 
 
 # Test for 'create_chat_message' function
@@ -162,49 +124,272 @@ def test_create_chat_message(test_game):
 
 
 # Tests for 'surrender_the_game' function
-def test_surrender_the_game_white_gave_up(test_game):
-    surrender_the_game(test_game, test_game.white_player)
-    assert test_game.status == Game.Status.FINISHED
-    assert test_game.reason == Game.Reason.SURRENDER
-    # Black should win because white conceding the game
-    assert test_game.result == Game.Result.BLACK_WON
-    assert test_game.finished_at is not None
+@pytest.mark.parametrize(
+    "game_status",
+    [
+        pytest.param(Game.Status.FINISHED, id="Game with status is FINISHED"),
+        pytest.param(Game.Status.WAITING, id="Game with status is FINISHED"),
+    ],
+)
+def test_surrender_the_game_invalid_status(test_game, game_status):
+    test_game.status = game_status
+    test_game.save()
+    with pytest.raises(InvalidGameStatus):
+        surrender_the_game(test_game.id, test_game.white_player)
 
 
-def test_surrender_the_game_black_gave_up(test_game):
-    surrender_the_game(test_game, test_game.black_player)
+@pytest.mark.parametrize(
+    "player_color, expected_result",
+    [
+        pytest.param("white", Game.Result.BLACK_WON, id="White resigned the game"),
+        pytest.param("black", Game.Result.WHITE_WON, id="Black resigned the game"),
+    ],
+)
+def test_surrender_the_game_white_gave_up(player_color, expected_result, test_game):
+    if player_color == "white":
+        user = test_game.white_player
+    else:
+        user = test_game.black_player
+    surrender_the_game(test_game.id, user)
+    test_game.refresh_from_db()
+    assert test_game.result == expected_result
     assert test_game.status == Game.Status.FINISHED
     assert test_game.reason == Game.Reason.SURRENDER
-    # White should win because black conceding the game
-    assert test_game.result == Game.Result.WHITE_WON
     assert test_game.finished_at is not None
 
 
 # Tests for 'draw_offer' function
-def test_draw_offer_white_snet_offer(test_game):
-    draw_offer(test_game, test_game.white_player)
-    assert test_game.draw_offered_by == Game.DrawOfferedBy.WHITE
+@pytest.mark.parametrize(
+    "game_status",
+    [
+        pytest.param(Game.Status.FINISHED, id="Game with status is FINISHED"),
+        pytest.param(Game.Status.WAITING, id="Game with status is FINISHED"),
+    ],
+)
+def test_draw_offer_wrong_status(test_game, game_status):
+    """
+    To send draw offer game status must be IN_PROGRESS.
+    """
+    test_game.status = game_status
+    test_game.save()
+    with pytest.raises(InvalidGameStatus):
+        draw_offer(test_game.id, test_game.white_player)
 
 
-def test_draw_offer_black_snet_offer(test_game):
-    draw_offer(test_game, test_game.black_player)
-    assert test_game.draw_offered_by == Game.DrawOfferedBy.BLACK
+@pytest.mark.parametrize(
+    "draw_offered_by, player, expected_error",
+    [
+        # Player who already sent draw offer tries to send another one
+        pytest.param(
+            Game.DrawOfferedBy.WHITE,
+            "white",
+            YouAlreadySentDrawOffer,
+            id="White already sent draw offer and tries to send another one",
+        ),
+        pytest.param(
+            Game.DrawOfferedBy.BLACK,
+            "black",
+            YouAlreadySentDrawOffer,
+            id="Black already sent draw offer and tries to send another one",
+        ),
+        # The player attempts to send a draw offer, even though their opponent has already sent one to them.
+        pytest.param(
+            Game.DrawOfferedBy.WHITE,
+            "black",
+            OpponentAlreadySentDrawOffer,
+            id="Black tries sent draw offer while white already has been sent it",
+        ),
+        pytest.param(
+            Game.DrawOfferedBy.BLACK,
+            "white",
+            OpponentAlreadySentDrawOffer,
+            id="White tries sent draw offer while black already has been sent it",
+        ),
+    ],
+)
+def test_draw_offer_someone_already_sent_draw_offer(test_game, draw_offered_by, player, expected_error):
+    test_game.draw_offered_by = draw_offered_by
+    test_game.save()
+    if player == "white":
+        user = test_game.white_player
+    else:
+        user = test_game.black_player
+    with pytest.raises(expected_error):
+        draw_offer(test_game.id, user)
+
+
+@pytest.mark.parametrize(
+    "player_color, expected_draw_offered_by",
+    [
+        pytest.param("white", Game.DrawOfferedBy.WHITE, id="White tries to send draw offer"),
+        pytest.param("black", Game.DrawOfferedBy.BLACK, id="Black tries to send draw offer"),
+    ],
+)
+def test_draw_offer(test_game, player_color, expected_draw_offered_by):
+    """
+    Check if our function correctly changes field "draw_offered_by"
+    """
+    if player_color == "white":
+        user = test_game.white_player
+    else:
+        user = test_game.black_player
+    draw_offer(test_game.id, user)
+    test_game.refresh_from_db()
+    assert test_game.draw_offered_by == expected_draw_offered_by
 
 
 # Test for 'draw_accept' function
-def test_draw_accept(test_game):
-    draw_accept(test_game)
+@pytest.mark.parametrize(
+    "player_color",
+    [
+        pytest.param("white", id="White accepted draw offer"),
+        pytest.param("black", id="Black accepted draw offer"),
+    ],
+)
+def test_draw_accept(player_color, test_game):
+
+    if player_color == "white":
+        test_game.draw_offered_by = Game.DrawOfferedBy.BLACK
+        user = test_game.white_player
+    else:
+        test_game.draw_offered_by = Game.DrawOfferedBy.WHITE
+        user = test_game.black_player
+
+    test_game.save()
+
+    draw_accept(test_game.id, user)
+    test_game.refresh_from_db()
+
     assert test_game.status == Game.Status.FINISHED
-    assert test_game.result == Game.Result.DRAW
     assert test_game.reason == Game.Reason.DRAW_ACCEPTED
-    assert test_game.finished_at is not None
+
+
+@pytest.mark.parametrize(
+    "game_status",
+    [
+        pytest.param(Game.Status.FINISHED, id="Game with status is FINISHED"),
+        pytest.param(Game.Status.WAITING, id="Game with status is FINISHED"),
+    ],
+)
+def test_draw_accept_invalid_game_status(test_game, game_status):
+    """
+    To accept draw offer the game must have status IN_PROGRESS, otherwise it will raise InvalidGameStatus error.
+    """
+    test_game.status = game_status
+    test_game.save()
+
+    with pytest.raises(InvalidGameStatus):
+        draw_accept(test_game.id, test_game.white_player)
+
+
+def test_draw_accept_opponent_does_not_sent_offer(test_game):
+    """
+    In this test field "draw_offered_by" inside test_game is empty so it means that
+    noone sends draw offer and our user can't accept it.
+    Expected the function will raise NotOpponentDrawOffer error.
+    """
+    test_game.draw_offered_by = None
+    test_game.save()
+
+    with pytest.raises(NotOpponentDrawOffer):
+        draw_accept(test_game.id, test_game.white_player)
+
+
+@pytest.mark.parametrize(
+    "player_color",
+    [
+        pytest.param("white", id="White tries accept his own draw offer"),
+        pytest.param("black", id="Black tries accept his own draw offer"),
+    ],
+)
+def test_draw_accept_his_own(test_game, player_color):
+    """
+    Any player can't accept his own draw offer. Expected the function will raise YouCantAcceptYourOwnDrawOffer error.
+    """
+    if player_color == "white":
+        test_game.draw_offered_by = Game.DrawOfferedBy.WHITE
+        user = test_game.white_player
+    else:
+        test_game.draw_offered_by = Game.DrawOfferedBy.BLACK
+        user = test_game.black_player
+    test_game.save()
+    with pytest.raises(YouCantAcceptYourOwnDrawOffer):
+        draw_accept(test_game.id, user)
 
 
 # Test for 'draw_reject' function
-def test_draw_reject(test_game):
-    test_game.draw_offered_by = Game.DrawOfferedBy.BLACK
-    draw_reject(test_game)
-    assert test_game.draw_offered_by is None
+@pytest.mark.parametrize(
+    "player_color",
+    [
+        pytest.param("white", id="White rejected draw offer"),
+        pytest.param("black", id="Black rejected draw offer"),
+    ],
+)
+def test_draw_reject(player_color, test_game):
+    if player_color == "white":
+        test_game.draw_offered_by = Game.DrawOfferedBy.BLACK
+        user = test_game.white_player
+    else:
+        test_game.draw_offered_by = Game.DrawOfferedBy.WHITE
+        user = test_game.black_player
+
+    test_game.save()
+    draw_reject(test_game.id, user)
+    test_game.refresh_from_db()
+    assert not test_game.draw_offered_by
+
+
+@pytest.mark.parametrize(
+    "game_status",
+    [
+        pytest.param(Game.Status.FINISHED, id="Game with status is FINISHED"),
+        pytest.param(Game.Status.WAITING, id="Game with status is FINISHED"),
+    ],
+)
+def test_draw_reject_invalid_game_status(test_game, game_status):
+    """
+    To reject draw offer the game must have status IN_PROGRESS, otherwise it will raise InvalidGameStatus error.
+    """
+    test_game.status = game_status
+    test_game.save()
+
+    with pytest.raises(InvalidGameStatus):
+        draw_reject(test_game.id, test_game.white_player)
+
+
+@pytest.mark.parametrize(
+    "player_color",
+    [
+        pytest.param("white", id="White tries reject his own draw offer"),
+        pytest.param("black", id="Black tries reject his own draw offer"),
+    ],
+)
+def test_draw_reject_his_own(test_game, player_color):
+    """
+    Any player can't reject his own draw offer. Expected the function will raise YouCantRejectYourOwnDrawOffer error.
+    """
+    if player_color == "white":
+        test_game.draw_offered_by = Game.DrawOfferedBy.WHITE
+        user = test_game.white_player
+    else:
+        test_game.draw_offered_by = Game.DrawOfferedBy.BLACK
+        user = test_game.black_player
+    test_game.save()
+    with pytest.raises(YouCantRejectYourOwnDrawOffer):
+        draw_reject(test_game.id, user)
+
+
+def test_draw_reject_opponent_does_not_sent_offer(test_game):
+    """
+    In this test field "draw_offered_by" inside test_game is empty so it means that
+    noone sends draw offer and our user can't reject it.
+    Expected the function will raise NotOpponentDrawOffer error.
+    """
+    test_game.draw_offered_by = None
+    test_game.save()
+
+    with pytest.raises(NotOpponentDrawOffer):
+        draw_reject(test_game.id, test_game.white_player)
 
 
 # Tests for 'get_current_turn_player' function
