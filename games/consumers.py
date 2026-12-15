@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from celery.result import AsyncResult
@@ -56,6 +57,7 @@ class GamesConsumer(AsyncWebsocketConsumer):
         super().__init__(args, kwargs)
         self.game_id = None
         self.joined_game = None
+        self.close_timer_task = None
 
     async def connect(self):
         self.joined_game = False
@@ -299,11 +301,38 @@ class GamesConsumer(AsyncWebsocketConsumer):
         await self.send(text_data=json.dumps(event["content"]))
 
     async def game_ended(self, event):
+        # Consumer will disconnect both players after 30s
+        # They have 30s to send remach offer
+        if not self.close_timer_task:
+            self.close_timer_task = asyncio.create_task(self.close_after_delay(30))
+
         await self.send(text_data=json.dumps(event["content"]))
-        await self.close()
 
     async def notify_opponent(self, event):
         player_id = event["content"]["player_id"]
         if self.scope["user"].id == player_id:
             return
         await self.send(text_data=json.dumps(event["content"]))
+
+    async def rematch_offered(self, event):
+        """
+        If any player send remach offer his opponent has another 30s to accept it.
+        """
+
+        if self.close_timer_task is not None:
+            self.close_timer_task.cancel()
+        self.close_timer_task = asyncio.create_task(self.close_after_delay(30))
+
+        # Sends message to opponent about remach_offer
+        await self.notify_opponent(event)
+
+    async def close_after_delay(self, seconds):
+        """
+        Disconnected both players from consumer after provided seconds.
+        This function is used as asyncio task inside consumer
+        """
+        try:
+            await asyncio.sleep(seconds)
+            await self.close()
+        except asyncio.CancelledError:
+            pass

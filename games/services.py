@@ -336,6 +336,7 @@ def rematch_offer(game_id: int, user: CustomUser) -> None:
         # The game must be FINISHED
         if game.status != Game.Status.FINISHED:
             raise TheGameIsNotOver
+
         is_white = user == game.white_player
         game.rematch_offered_by = Game.RematchState.OFFERED_BY_WHITE if is_white else Game.RematchState.OFFERED_BY_BLACK
         game.save()
