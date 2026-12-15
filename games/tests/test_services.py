@@ -434,7 +434,7 @@ def test_check_or_update_time(test_game):
     test_game.current_turn_started_at = timezone.now() - timedelta(seconds=10)
     test_game.status = Game.Status.IN_PROGRESS
     test_game.save()
-    check_or_update_time(test_game.id, test_game.white_player)
+    check_or_update_time(test_game, test_game.white_player)
     test_game.refresh_from_db()
     assert test_game.white_time_remaining == 600 - 10
 
@@ -454,7 +454,7 @@ def test_check_or_update_time_exceed_time(test_game_with_updated_ratings):
     game.status = Game.Status.IN_PROGRESS
     game.save()
 
-    check_or_update_time(game.id, game.white_player)
+    check_or_update_time(game, game.white_player)
     game.refresh_from_db()
     # White had 1200 and black had 1000 when white exceeded time they should lose 24 and black should gain 24
     white_rating.refresh_from_db()
@@ -489,7 +489,7 @@ def test_check_or_update_time_exceed_time_draw(test_game_with_updated_ratings):
     game.status = Game.Status.IN_PROGRESS
     game.save()
 
-    check_or_update_time(game.id, game.black_player)
+    check_or_update_time(game, game.black_player)
     game.refresh_from_db()
 
     # White had 1200 and black had 1000 when white exceeded time but the game finished as drwa white should lose 8 points of rating and black should gain 8 points

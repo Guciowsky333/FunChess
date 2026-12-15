@@ -365,6 +365,7 @@ async def test_receive_first_move(connected_players):
     assert white_data["white_time_remaining"] == 595 and black_data["white_time_remaining"] == 595
     # Black's time should be without changes
     assert white_data["black_time_remaining"] == 600 and black_data["black_time_remaining"] == 600
+
     # White made move so player id should be white's id
     assert (
         white_data["player_id"] == white_communicator.scope["user"].id

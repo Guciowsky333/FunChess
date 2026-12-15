@@ -11,6 +11,7 @@ from games.exceptions import (
     InvalidGameStatus,
     InvalidMoveFormat,
     NotOpponentDrawOffer,
+    NotYourTurn,
     OpponentAlreadySentDrawOffer,
     PlayerDoesNotBelongToGameError,
     TheGameIsFinished,
@@ -21,16 +22,13 @@ from games.exceptions import (
 )
 from games.models import Game
 from games.services import (
-    check_game_end,
-    check_or_update_time,
     connect_player_to_game,
     create_chat_message,
     draw_accept,
     draw_offer,
     draw_reject,
-    get_current_turn_player,
+    handle_move,
     player_disconnect_from_game,
-    process_move,
     surrender_the_game,
     update_pending_task_id,
     validate_action,
@@ -229,87 +227,73 @@ class GamesConsumer(AsyncWebsocketConsumer):
             )
             return
 
-        # Taking player who has already turn
-        current_player = await database_sync_to_async(get_current_turn_player)(game)
         if body["type"] == "move":
-            if current_player != user:
-                await self.send(text_data=json.dumps({"error": "Now is not your turn"}))
-                return
-
-            # Update player time in game
-            try:
-                await database_sync_to_async(check_or_update_time)(self.game_id, current_player)
-
-                # Refresh data in game to check whether the game hasn't been finished inside 'check_or_update_time' function
-                await database_sync_to_async(game.refresh_from_db)()
-                if game.status == Game.Status.FINISHED:
-                    await self.channel_layer.group_send(
-                        f"game_{self.game_id}",
-                        {"type": "game_ended", "content": {"result": game.result, "reason": "timeout"}},
-                    )
-                    return
-
-            except TheGameIsFinished:
-                # If the game was already finished at the moment when we called 'check_or_update_time' it mean that task finished this game
-                # Task should send message for both players that the game is over so when don't need to do it here again
-                return
-
-            # Checks if provided move is correct and illegal
             try:
                 from_square = body["from_square"]
                 to_square = body["to_square"]
                 promotion = body.get("promotion", "")
                 move_uci = f"{from_square}{to_square}{promotion}"
-                # If everything is correct the move become the last move in the game
-                last_move = await database_sync_to_async(process_move)(game, current_player, move_uci)
+
+                last_move, reason, game = await database_sync_to_async(handle_move)(game.id, user, move_uci)
+
+                # If reason is not None, the game has finished
+                if reason is not None:
+                    await self.channel_layer.group_send(
+                        f"game_{self.game_id}",
+                        {
+                            "type": "game_ended",
+                            "content": {
+                                "result": game.result,
+                                "reason": reason,
+                            },
+                        },
+                    )
+                    return
+
+                # If everything is correct, start counting opponent's time
+                ply_number = last_move.ply_number
+                is_white = user == game.white_player
+                opponent_time_remaining = game.black_time_remaining if is_white else game.white_time_remaining
+
+                # Revoke the stale task from the previous move, if one is pending
+                if game.pending_timeout_task_id:
+                    AsyncResult(game.pending_timeout_task_id).revoke()
+
+                # Schedule a new task to track the opponent's time
+                task = await database_sync_to_async(check_opponent_time.apply_async)(
+                    args=[self.game_id, ply_number],
+                    countdown=opponent_time_remaining,
+                )
+
+                await database_sync_to_async(update_pending_task_id)(game, task.id)
+
+                # Send information about the last move to both players
+                await self.channel_layer.group_send(
+                    f"game_{self.game_id}",
+                    {
+                        "type": "send_message",
+                        "content": {
+                            "white_time_remaining": game.white_time_remaining,
+                            "player_id": user.id,
+                            "black_time_remaining": game.black_time_remaining,
+                            "last_move_from_square": last_move.from_square,
+                            "last_move_to_square": last_move.to_square,
+                            "last_move_resulting_fen": last_move.resulting_fen,
+                        },
+                    },
+                )
+
+            except NotYourTurn:
+                await self.send(text_data=json.dumps({"error": "Now is not your turn to make a move"}))
+                return
+
             except InvalidMoveFormat:
                 await self.send(text_data=json.dumps({"error": "Invalid move format"}))
                 return
+
             except IllegalChessMove:
                 await self.send(text_data=json.dumps({"error": "Illegal chess move"}))
                 return
-
-            # Checks if made move does not finish the game
-            reason = await database_sync_to_async(check_game_end)(game, last_move)
-            # If last move finished the game we send message to both players that the game is over
-            if game.status == Game.Status.FINISHED:
-                await self.channel_layer.group_send(
-                    f"game_{self.game_id}",
-                    {"type": "game_ended", "content": {"result": game.result, "reason": reason}},
-                )
-                return
-
-            # If everything is correct and last move didn't finish the game we start count opponent's time
-            ply_number = last_move.ply_number
-            is_white = current_player == game.white_player
-            opponent_time_remaining = game.black_time_remaining if is_white else game.white_time_remaining
-
-            # Revoke the stale task from the previous move, if one is pending.
-            if game.pending_timeout_task_id:
-                AsyncResult(game.pending_timeout_task_id).revoke()
-
-            # Schedule a new task to track the opponent's time for their upcoming turn.
-            task = await database_sync_to_async(check_opponent_time.apply_async)(
-                args=[self.game_id, ply_number],
-                countdown=opponent_time_remaining,
-            )
-            await database_sync_to_async(update_pending_task_id)(game, task.id)
-
-            # Sending info about last move to both players
-            await self.channel_layer.group_send(
-                f"game_{self.game_id}",
-                {
-                    "type": "send_message",
-                    "content": {
-                        "white_time_remaining": game.white_time_remaining,
-                        "player_id": current_player.id,
-                        "black_time_remaining": game.black_time_remaining,
-                        "last_move_from_square": last_move.from_square,
-                        "last_move_to_square": last_move.to_square,
-                        "last_move_resulting_fen": last_move.resulting_fen,
-                    },
-                },
-            )
 
     async def send_message(self, event):
         await self.send(text_data=json.dumps(event["content"]))

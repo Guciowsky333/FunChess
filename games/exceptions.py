@@ -14,6 +14,10 @@ class DrawOfferNotFound(Exception):
     pass
 
 
+class NotYourTurn(Exception):
+    pass
+
+
 class NotOpponentDrawOffer(Exception):
     pass
 
