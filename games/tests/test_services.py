@@ -55,9 +55,9 @@ from games.services import (
         pytest.param({"type": "draw_offer"}, id="draw_offer type"),
         pytest.param({"type": "draw_accept"}, id="draw_accept type"),
         pytest.param({"type": "draw_reject"}, id="draw_reject type"),
-        pytest.param({"type": "remach_offer"}, id="draw_offer type"),
-        pytest.param({"type": "remach_accept"}, id="draw_accept type"),
-        pytest.param({"type": "remach_reject"}, id="draw_reject type"),
+        pytest.param({"type": "rematch_offer"}, id="draw_offer type"),
+        pytest.param({"type": "rematch_accept"}, id="draw_accept type"),
+        pytest.param({"type": "rematch_reject"}, id="draw_reject type"),
     ],
 )
 def test_validate_action_valid_body(test_game, body):
@@ -872,7 +872,7 @@ def test_send_remach_offer_game_not_finished(test_game, game_status):
     """
     test_game.status = game_status
     test_game.save()
-    with pytest.raises(TheGameIsNotOver):
+    with pytest.raises(InvalidGameStatus):
         rematch_offer(test_game.id, test_game.white_player)
 
 

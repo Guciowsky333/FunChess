@@ -131,10 +131,11 @@ def validate_action(body: dict) -> dict:
         "draw_accept",
         "draw_reject",
         "chat",
-        "remach_offer",
-        "remach_accept",
-        "remach_reject",
+        "rematch_offer",
+        "rematch_accept",
+        "rematch_reject",
     )
+
     if action_type not in allowed_type:
         raise InvalidAction
 
@@ -168,9 +169,9 @@ def validate_action(body: dict) -> dict:
         "draw_offer",
         "draw_accept",
         "draw_reject",
-        "remach_offer",
-        "remach_accept",
-        "remach_reject",
+        "rematch_offer",
+        "rematch_accept",
+        "rematch_reject",
     ):
         if len(body) != 1:
             raise InvalidAction
@@ -199,9 +200,9 @@ def _check_game_status(action: str, game: Game) -> None:
         "draw_accept": Game.Status.IN_PROGRESS,
         "draw_reject": Game.Status.IN_PROGRESS,
         "chat": [Game.Status.IN_PROGRESS, Game.Status.FINISHED],
-        "remach_offer": Game.Status.FINISHED,
-        "remach_accept": Game.Status.FINISHED,
-        "remach_reject": Game.Status.FINISHED,
+        "rematch_offer": Game.Status.FINISHED,
+        "rematch_accept": Game.Status.FINISHED,
+        "rematch_reject": Game.Status.FINISHED,
     }
 
     if game.status not in allowed_status[action]:
@@ -329,13 +330,12 @@ def rematch_offer(game_id: int, user: CustomUser) -> None:
         # Locks game to prevent case when both players will send remach offer at the same time
         game = Game.objects.select_for_update().get(pk=game_id)
 
+        # The game must be FINISHED
+        _check_game_status("rematch_offer", game)
+
         # Filed rematch_offered_by must be NONE
         if game.rematch_offered_by != Game.RematchState.NONE:
             raise TheRematchOfferAlreadySent
-
-        # The game must be FINISHED
-        if game.status != Game.Status.FINISHED:
-            raise TheGameIsNotOver
 
         is_white = user == game.white_player
         game.rematch_offered_by = Game.RematchState.OFFERED_BY_WHITE if is_white else Game.RematchState.OFFERED_BY_BLACK

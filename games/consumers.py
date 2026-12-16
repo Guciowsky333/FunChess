@@ -16,6 +16,7 @@ from games.exceptions import (
     OpponentAlreadySentDrawOffer,
     PlayerDoesNotBelongToGameError,
     TheGameIsFinished,
+    TheRematchOfferAlreadySent,
     TooLongMessage,
     YouAlreadySentDrawOffer,
     YouCantAcceptYourOwnDrawOffer,
@@ -30,6 +31,7 @@ from games.services import (
     draw_reject,
     handle_move,
     player_disconnect_from_game,
+    rematch_offer,
     surrender_the_game,
     update_pending_task_id,
     validate_action,
@@ -116,7 +118,6 @@ class GamesConsumer(AsyncWebsocketConsumer):
         await self.channel_layer.group_discard(self.game_group_name, self.channel_name)
 
     async def receive(self, text_data):
-
         try:
             data = json.loads(text_data)
         except json.JSONDecodeError:
@@ -124,11 +125,6 @@ class GamesConsumer(AsyncWebsocketConsumer):
             return
         game = await get_game(self.game_id)
         user = self.scope["user"]
-
-        # Both players must connect to the game then the status will be IN_PROGRESS
-        if game.status != Game.Status.IN_PROGRESS:
-            await self.send(text_data=json.dumps({"error": "Game is not in progress"}))
-            return
 
         # Checks if player provided correct action
         try:
@@ -165,7 +161,7 @@ class GamesConsumer(AsyncWebsocketConsumer):
                     f"game_{self.game_id}",
                     {
                         "type": "notify_opponent",
-                        "content": {"player_id": self.scope["user"].id, "type": "draw_offered"},
+                        "content": {"player_id": user.id, "type": "draw_offered"},
                     },
                 )
             except OpponentAlreadySentDrawOffer:
@@ -297,18 +293,38 @@ class GamesConsumer(AsyncWebsocketConsumer):
                 await self.send(text_data=json.dumps({"error": "Illegal chess move"}))
                 return
 
+        if body["type"] == "rematch_offer":
+            try:
+                await database_sync_to_async(rematch_offer)(game.id, user)
+
+                # Sends message to user's opponent about remach offer, user's opponent has another 30s to accept it.
+                await self.channel_layer.group_send(
+                    f"game_{self.game_id}",
+                    {"type": "rematch_offered", "content": {"player_id": user.id, "type": "rematch_offer"}},
+                )
+            except TheRematchOfferAlreadySent:
+                await self.send(text_data=json.dumps({"error": "The rematch offer already sent"}))
+            except InvalidGameStatus:
+                await self.send(text_data=json.dumps({"error": "The game has't beem finished yet"}))
+
     async def send_message(self, event):
         await self.send(text_data=json.dumps(event["content"]))
 
     async def game_ended(self, event):
-        # Consumer will disconnect both players after 30s
-        # They have 30s to send remach offer
+        """
+        When the game has been finished consumer doesn't disconnect both players for 30s.
+        During this time players can send to each other rematch offer.
+        """
+
         if not self.close_timer_task:
             self.close_timer_task = asyncio.create_task(self.close_after_delay(30))
 
         await self.send(text_data=json.dumps(event["content"]))
 
     async def notify_opponent(self, event):
+        """
+        Sends message to provided user's opponent
+        """
         player_id = event["content"]["player_id"]
         if self.scope["user"].id == player_id:
             return
@@ -316,7 +332,8 @@ class GamesConsumer(AsyncWebsocketConsumer):
 
     async def rematch_offered(self, event):
         """
-        If any player send remach offer his opponent has another 30s to accept it.
+        If any player sends rematch offer the last asyncio task is cancelled, and we set new one
+        that will be closed connection for both players after another 30s
         """
 
         if self.close_timer_task is not None:
@@ -329,7 +346,7 @@ class GamesConsumer(AsyncWebsocketConsumer):
     async def close_after_delay(self, seconds):
         """
         Disconnected both players from consumer after provided seconds.
-        This function is used as asyncio task inside consumer
+        This function is used as asyncio task inside consumer def __int__ .
         """
         try:
             await asyncio.sleep(seconds)
