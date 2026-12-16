@@ -9,7 +9,6 @@ from games.exceptions import (
     InvalidGameStatus,
     InvalidMoveFormat,
     NotOpponentDrawOffer,
-    NotOpponentRematchOffer,
     OpponentAlreadySentDrawOffer,
     PlayersAlreadyInGame,
     TheGameIsNotOver,
@@ -19,7 +18,9 @@ from games.exceptions import (
     TheRematchOfferNotSent,
     YouAlreadySentDrawOffer,
     YouCantAcceptYourOwnDrawOffer,
+    YouCantAcceptYourOwnRematchOffer,
     YouCantRejectYourOwnDrawOffer,
+    YouCantRejectYourOwnRematchOffer,
 )
 from games.models import ChatMessage, Game, Move
 from games.services import (
@@ -33,9 +34,9 @@ from games.services import (
     get_current_turn_player,
     player_disconnect_from_game,
     process_move,
-    remach_reject,
     rematch_accept_and_create_new_game,
     rematch_offer,
+    rematch_reject,
     surrender_the_game,
     validate_action,
 )
@@ -936,12 +937,12 @@ def test_rematch_accept_status_is_not_finished(test_game, game_status):
         ),
         pytest.param(
             Game.RematchState.OFFERED_BY_WHITE,
-            NotOpponentRematchOffer,
+            YouCantAcceptYourOwnRematchOffer,
             id="White sent offer so only black can accept it",
         ),
         pytest.param(
             Game.RematchState.OFFERED_BY_BLACK,
-            NotOpponentRematchOffer,
+            YouCantAcceptYourOwnRematchOffer,
             id="Black sent offer so only white can accept it",
         ),
     ],
@@ -991,10 +992,10 @@ def test_remach_player_is_already_in_game(test_game, test_opponent):
         rematch_accept_and_create_new_game(test_game.id, test_game.white_player)
 
 
-# Tests for "remach_reject" function
+# Tests for "rematch_reject" function
 
 
-def test_remach_reject(test_game):
+def test_rematch_reject(test_game):
     """
     Filed "rematch_offered_by" in the game is set up as "OFFERED_BY_BLACK" it means that
     black already sent remach offer and only white can reject it.
@@ -1004,7 +1005,7 @@ def test_remach_reject(test_game):
     test_game.rematch_offered_by = Game.RematchState.OFFERED_BY_BLACK
     test_game.save()
 
-    remach_reject(test_game.id, test_game.white_player)
+    rematch_reject(test_game.id, test_game.white_player)
     test_game.refresh_from_db()
 
     assert test_game.rematch_offered_by == Game.RematchState.REJECTED
@@ -1017,14 +1018,14 @@ def test_remach_reject(test_game):
         pytest.param(Game.Status.IN_PROGRESS, id="The game has status 'IN_PROGRESS'"),
     ],
 )
-def test_remach_reject_game_status_is_not_finished(game_status, test_game):
+def test_rematch_reject_game_status_is_not_finished(game_status, test_game):
     """
     To reject remach ofert the game must have status 'FINISHED'
     """
     test_game.status = game_status
     test_game.save()
-    with pytest.raises(TheGameIsNotOver):
-        remach_reject(test_game.id, test_game.white_player)
+    with pytest.raises(InvalidGameStatus):
+        rematch_reject(test_game.id, test_game.white_player)
 
 
 @pytest.mark.parametrize(
@@ -1037,17 +1038,17 @@ def test_remach_reject_game_status_is_not_finished(game_status, test_game):
         ),
         pytest.param(
             Game.RematchState.OFFERED_BY_WHITE,
-            NotOpponentRematchOffer,
+            YouCantRejectYourOwnRematchOffer,
             id="White sent offer so only black can accept it",
         ),
         pytest.param(
             Game.RematchState.OFFERED_BY_BLACK,
-            NotOpponentRematchOffer,
+            YouCantRejectYourOwnRematchOffer,
             id="Black sent offer so only white can accept it",
         ),
     ],
 )
-def test_remach_reject_invalid_game_rematch_offered_by(test_game, game_rematch_offered_by, expected_error):
+def test_rematch_reject_invalid_game_rematch_offered_by(test_game, game_rematch_offered_by, expected_error):
     """
     To reject remach filed "rematch_offered_by" in the game must be "OFFERED_BY_WHITE" or "OFFERED_BY_BLACK"
     and only opponent of the player who sent remach offer can reject it.
@@ -1063,4 +1064,4 @@ def test_remach_reject_invalid_game_rematch_offered_by(test_game, game_rematch_o
         user = test_game.black_player
 
     with pytest.raises(expected_error):
-        remach_reject(test_game.id, user)
+        rematch_reject(test_game.id, user)

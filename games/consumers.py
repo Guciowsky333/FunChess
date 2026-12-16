@@ -16,11 +16,15 @@ from games.exceptions import (
     OpponentAlreadySentDrawOffer,
     PlayerDoesNotBelongToGameError,
     TheGameIsFinished,
+    TheRematchAlreadyAccepted,
+    TheRematchOfferAlreadyRejected,
     TheRematchOfferAlreadySent,
+    TheRematchOfferNotSent,
     TooLongMessage,
     YouAlreadySentDrawOffer,
     YouCantAcceptYourOwnDrawOffer,
     YouCantRejectYourOwnDrawOffer,
+    YouCantRejectYourOwnRematchOffer,
 )
 from games.models import Game
 from games.services import (
@@ -32,6 +36,7 @@ from games.services import (
     handle_move,
     player_disconnect_from_game,
     rematch_offer,
+    rematch_reject,
     surrender_the_game,
     update_pending_task_id,
     validate_action,
@@ -307,6 +312,26 @@ class GamesConsumer(AsyncWebsocketConsumer):
             except InvalidGameStatus:
                 await self.send(text_data=json.dumps({"error": "The game has't beem finished yet"}))
 
+        if body["type"] == "rematch_reject":
+            try:
+                await database_sync_to_async(rematch_reject)(game.id, user)
+
+                # Disconnected both players immediately and sends message to user's opponents that user rejected his rematch offer
+                await self.channel_layer.group_send(
+                    f"game_{self.game_id}",
+                    {"type": "rematch_rejected", "content": {"player_id": user.id, "type": "rematch_reject"}},
+                )
+            except InvalidGameStatus:
+                await self.send(text_data=json.dumps({"error": "The game has't beem finished yet"}))
+            except TheRematchOfferAlreadyRejected:
+                await self.send(text_data=json.dumps({"error": "The rematch offer has been already rejected"}))
+            except TheRematchAlreadyAccepted:
+                await self.send(text_data=json.dumps({"error": "The rematch offer has been already accepted"}))
+            except TheRematchOfferNotSent:
+                await self.send(text_data=json.dumps({"error": "Your opponent didn't send a rematch offer"}))
+            except YouCantRejectYourOwnRematchOffer:
+                await self.send(text_data=json.dumps({"error": "You can't reject your own rematch offer"}))
+
     async def send_message(self, event):
         await self.send(text_data=json.dumps(event["content"]))
 
@@ -342,6 +367,15 @@ class GamesConsumer(AsyncWebsocketConsumer):
 
         # Sends message to opponent about remach_offer
         await self.notify_opponent(event)
+
+    async def rematch_rejected(self, event):
+        """
+        When any player rejected rematch offer consumer will disconnect both players immediately.
+        """
+        # Sends message to the player that his opponent rejected his rematch offer
+        await self.notify_opponent(event)
+
+        await self.close()
 
     async def close_after_delay(self, seconds):
         """

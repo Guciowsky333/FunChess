@@ -82,7 +82,11 @@ class TheRematchOfferAlreadySent(Exception):
     pass
 
 
-class NotOpponentRematchOffer(Exception):
+class YouCantRejectYourOwnRematchOffer(Exception):
+    pass
+
+
+class YouCantAcceptYourOwnRematchOffer(Exception):
     pass
 
 

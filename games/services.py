@@ -14,7 +14,6 @@ from games.exceptions import (
     InvalidGameStatus,
     InvalidMoveFormat,
     NotOpponentDrawOffer,
-    NotOpponentRematchOffer,
     NotYourTurn,
     OpponentAlreadySentDrawOffer,
     PlayerDoesNotBelongToGameError,
@@ -28,7 +27,9 @@ from games.exceptions import (
     TooLongMessage,
     YouAlreadySentDrawOffer,
     YouCantAcceptYourOwnDrawOffer,
+    YouCantAcceptYourOwnRematchOffer,
     YouCantRejectYourOwnDrawOffer,
+    YouCantRejectYourOwnRematchOffer,
 )
 from games.models import ChatMessage, Game, Move, UserRating
 
@@ -342,7 +343,7 @@ def rematch_offer(game_id: int, user: CustomUser) -> None:
         game.save()
 
 
-def remach_reject(game_id: int, user: CustomUser) -> None:
+def rematch_reject(game_id: int, user: CustomUser) -> None:
     """
     Set up field "rematch_offered_by" as REJECTED only if opponent's of provided user sent remach offer before
     and the game has status FINISHED.
@@ -351,8 +352,7 @@ def remach_reject(game_id: int, user: CustomUser) -> None:
         # Lock game to prevent case when a user will send reject and accept at the same time
         game = Game.objects.select_for_update().get(pk=game_id)
 
-        if game.status != Game.Status.FINISHED:
-            raise TheGameIsNotOver
+        _check_game_status("rematch_reject", game)
 
         # User can reject remach offer only when his opponent sends it
         if game.rematch_offered_by == Game.RematchState.ACCEPTED:
@@ -367,10 +367,10 @@ def remach_reject(game_id: int, user: CustomUser) -> None:
         if is_white:
             # User can't reject his own remach offer
             if game.rematch_offered_by == Game.RematchState.OFFERED_BY_WHITE:
-                raise NotOpponentRematchOffer
+                raise YouCantRejectYourOwnRematchOffer
         else:
             if game.rematch_offered_by == Game.RematchState.OFFERED_BY_BLACK:
-                raise NotOpponentRematchOffer
+                raise YouCantRejectYourOwnRematchOffer
         game.rematch_offered_by = Game.RematchState.REJECTED
         game.save()
 
@@ -428,10 +428,10 @@ def rematch_accept_and_create_new_game(previous_game_id: int, user: CustomUser) 
         if is_white:
             # User can't accept his own remach offer
             if previous_game.rematch_offered_by == Game.RematchState.OFFERED_BY_WHITE:
-                raise NotOpponentRematchOffer
+                raise YouCantAcceptYourOwnRematchOffer
         else:
             if previous_game.rematch_offered_by == Game.RematchState.OFFERED_BY_BLACK:
-                raise NotOpponentRematchOffer
+                raise YouCantAcceptYourOwnRematchOffer
 
         # Takes player ratings with the same category as in previous game to create a new game but this time
         # previous_white_player plays as black and previous_black_player plays as white

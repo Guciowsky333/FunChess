@@ -408,6 +408,31 @@ async def test_receive_rematch_offer(connected_players):
     assert game.rematch_offered_by == Game.RematchState.OFFERED_BY_WHITE
 
 
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_receive_rematch_reject(connected_players):
+    """
+    In this test black player rejected rematch offer sent by white expected that white will receive message that his opponent rejected
+    his rematch offer and that field "rematch_offered_by" will be filled "REJECTED".
+    """
+    game, white_rating, black_rating, white_communicator, black_communicator = connected_players
+
+    # Set up game as Finished and field "rematch_offered_by" as "OFFERED_BY_WHITE"
+    game.status = Game.Status.FINISHED
+    game.rematch_offered_by = Game.RematchState.OFFERED_BY_WHITE
+    await database_sync_to_async(game.save)()
+
+    await black_communicator.send_to(text_data=json.dumps({"type": "rematch_reject"}))
+    white_response = await white_communicator.receive_from()
+    white_data = json.loads(white_response)
+
+    assert white_data["player_id"] == black_communicator.scope["user"].id
+    assert white_data["type"] == "rematch_reject"
+
+    await database_sync_to_async(game.refresh_from_db)()
+    assert game.rematch_offered_by == Game.RematchState.REJECTED
+
+
 # Tests GamesConsumer disconnected
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
