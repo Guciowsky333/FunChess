@@ -254,17 +254,23 @@ def create_game(player_a: CustomUser, player_b: CustomUser, time_control: TimeCo
 RatingChanges = dict[str, int]
 
 
-def show_ratings_changes(
-    user_matchmaking_entry: MatchmakingEntry, opponent_matchmaking_entry: MatchmakingEntry
-) -> tuple[RatingChanges, RatingChanges]:
+def show_ratings_changes(game_id: int, user: CustomUser) -> tuple[RatingChanges, RatingChanges]:
     """
     Returns 2 dict, one contain how many rating points our user will lose or gain depends on the game result, and second one contain
     how many rating points user's opponent will lose or gain depends on the game result.
 
     Uses calculate_elo_change function that
     """
-    user_rating = user_matchmaking_entry.rating
-    opponent_rating = opponent_matchmaking_entry.rating
+
+    # Taking opponent
+    game = Game.objects.get(id=game_id)
+    is_white = game.white_player == user
+    if is_white:
+        opponent = game.black_player
+    else:
+        opponent = game.white_player
+    user_rating = UserRating.objects.get(user=user, category=game.time_control.category).rating
+    opponent_rating = UserRating.objects.get(user=opponent, category=game.time_control.category).rating
 
     user_rating_changes = {
         # 1 means user won the game
@@ -314,12 +320,11 @@ def search_for_match(
             game_created = False
             return game_created, user_matchmaking_entry, None, None, None, None
 
-        # Calculates ratings changes after the game to show them for the players before the game has beed started
-        user_rating_changes, opponent_rating_changes = show_ratings_changes(
-            user_matchmaking_entry, user_opponent_matchmaking_entry
-        )
-
         game_id = create_game(user_matchmaking_entry.user, user_opponent_matchmaking_entry.user, time_control)
+
+        # Calculates ratings changes after the game to show them for the players before the game has beed started
+        user_rating_changes, opponent_rating_changes = show_ratings_changes(game_id, user)
+
         game_created = True
         user_opponent = user_opponent_matchmaking_entry.user
         # Removes user and his opponent MatchmakingEntry objects when the game has been created for them successfully
