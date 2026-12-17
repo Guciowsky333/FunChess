@@ -222,7 +222,7 @@ def create_chat_message(message: str, game: Game, user: CustomUser) -> None:
     )
 
 
-def surrender_the_game(game_id: int, user: CustomUser) -> None:
+def surrender_the_game(game_id: int, user: CustomUser) -> Game:
     """
     Finish the game, player who sent body with "resign" type lost it.
     """
@@ -242,6 +242,7 @@ def surrender_the_game(game_id: int, user: CustomUser) -> None:
 
         # Updates players ratings
         change_players_ratings_after_game(game)
+        return game
 
 
 def draw_offer(game_id: int, user: CustomUser) -> None:
@@ -415,7 +416,7 @@ def rematch_accept_and_create_new_game(previous_game_id: int, user: CustomUser) 
         if busy:
             raise PlayersAlreadyInGame
 
-        # User can accept remach offer only when his opponent sends it
+        # User can accept remach offer only when his opponent sent it
         if previous_game.rematch_offered_by == Game.RematchState.ACCEPTED:
             raise TheRematchAlreadyAccepted
         if previous_game.rematch_offered_by == Game.RematchState.NONE:
@@ -455,7 +456,7 @@ def rematch_accept_and_create_new_game(previous_game_id: int, user: CustomUser) 
         previous_game.rematch_offered_by = Game.RematchState.ACCEPTED
         previous_game.save()
 
-        # Runs task abandon_game_if_not_started with countdown = 30s
+        # Runs task abandon_game_if_not_started with countdown = 30s for new game
         transaction.on_commit(lambda: abandon_game_if_not_started.apply_async(args=[new_game.id], countdown=30))
         return new_game.id
 

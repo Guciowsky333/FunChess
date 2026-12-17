@@ -144,7 +144,7 @@ class GamesConsumer(AsyncWebsocketConsumer):
         # Taking player who has already turn
         if body["type"] == "resign":
             try:
-                await database_sync_to_async(surrender_the_game)(game.id, user)
+                game = await database_sync_to_async(surrender_the_game)(game.id, user)
 
                 # Revoke the stale task from the previous move, if one is pending.
                 if game.pending_timeout_task_id:
