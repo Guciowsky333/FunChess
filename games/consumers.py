@@ -15,6 +15,7 @@ from games.exceptions import (
     NotYourTurn,
     OpponentAlreadySentDrawOffer,
     PlayerDoesNotBelongToGameError,
+    PlayersAlreadyInGame,
     TheGameIsFinished,
     TheRematchAlreadyAccepted,
     TheRematchOfferAlreadyRejected,
@@ -23,6 +24,7 @@ from games.exceptions import (
     TooLongMessage,
     YouAlreadySentDrawOffer,
     YouCantAcceptYourOwnDrawOffer,
+    YouCantAcceptYourOwnRematchOffer,
     YouCantRejectYourOwnDrawOffer,
     YouCantRejectYourOwnRematchOffer,
 )
@@ -35,6 +37,7 @@ from games.services import (
     draw_reject,
     handle_move,
     player_disconnect_from_game,
+    rematch_accept_and_create_new_game,
     rematch_offer,
     rematch_reject,
     surrender_the_game,
@@ -42,6 +45,7 @@ from games.services import (
     validate_action,
 )
 from games.tasks import check_if_user_is_still_disconnected, check_opponent_time
+from matchmaking.services import show_ratings_changes
 
 
 @database_sync_to_async
@@ -307,10 +311,10 @@ class GamesConsumer(AsyncWebsocketConsumer):
                     f"game_{self.game_id}",
                     {"type": "rematch_offered", "content": {"player_id": user.id, "type": "rematch_offer"}},
                 )
+            except InvalidGameStatus:
+                await self.send(text_data=json.dumps({"error": "The game hasn't beem finished yet"}))
             except TheRematchOfferAlreadySent:
                 await self.send(text_data=json.dumps({"error": "The rematch offer already sent"}))
-            except InvalidGameStatus:
-                await self.send(text_data=json.dumps({"error": "The game has't beem finished yet"}))
 
         if body["type"] == "rematch_reject":
             try:
@@ -322,7 +326,7 @@ class GamesConsumer(AsyncWebsocketConsumer):
                     {"type": "rematch_rejected", "content": {"player_id": user.id, "type": "rematch_reject"}},
                 )
             except InvalidGameStatus:
-                await self.send(text_data=json.dumps({"error": "The game has't beem finished yet"}))
+                await self.send(text_data=json.dumps({"error": "The game hasn't beem finished yet"}))
             except TheRematchOfferAlreadyRejected:
                 await self.send(text_data=json.dumps({"error": "The rematch offer has been already rejected"}))
             except TheRematchAlreadyAccepted:
@@ -331,6 +335,58 @@ class GamesConsumer(AsyncWebsocketConsumer):
                 await self.send(text_data=json.dumps({"error": "Your opponent didn't send a rematch offer"}))
             except YouCantRejectYourOwnRematchOffer:
                 await self.send(text_data=json.dumps({"error": "You can't reject your own rematch offer"}))
+
+        if body["type"] == "rematch_accept":
+            try:
+                new_game_id = await database_sync_to_async(rematch_accept_and_create_new_game)(game.id, user)
+
+                # Calculating players rating changes after the game to sends them to both players
+                user_rating_changes, opponent_rating_changes = await database_sync_to_async(show_ratings_changes)(
+                    new_game_id, user
+                )
+
+                # Sends message to user
+                await self.send(
+                    text_data=json.dumps(
+                        {"type": "rematch_accepted", "new_game_id": new_game_id, "rating_changes": user_rating_changes}
+                    )
+                )
+
+                # Sends message to user's opponent
+                await self.channel_layer.group_send(
+                    f"game_{self.game_id}",
+                    {
+                        "type": "notify_opponent",
+                        "content": {
+                            "player_id": user.id,
+                            "type": "rematch_accepted",
+                            "new_game_id": new_game_id,
+                            "rating_changes": opponent_rating_changes,
+                        },
+                    },
+                )
+
+                # Disconnected both players
+                await self.channel_layer.group_send(f"game_{self.game_id}", {"type": "rematch_accepted"})
+
+            except InvalidGameStatus:
+                await self.send(text_data=json.dumps({"error": "The game hasn't beem finished yet"}))
+            except PlayersAlreadyInGame:
+                await self.send(
+                    text_data=json.dumps(
+                        {
+                            "error": "You can't accept rematch offer because you or your opponent have already started another game"
+                        }
+                    )
+                )
+            except TheRematchOfferAlreadyRejected:
+                await self.send(text_data=json.dumps({"error": "The rematch offer has been already rejected"}))
+            except TheRematchAlreadyAccepted:
+                await self.send(text_data=json.dumps({"error": "The rematch offer has been already accepted"}))
+            except TheRematchOfferNotSent:
+                await self.send(text_data=json.dumps({"error": "Your opponent didn't send a rematch offer"}))
+            except YouCantAcceptYourOwnRematchOffer:
+                await self.send(text_data=json.dumps({"error": "You can't accept your own rematch offer"}))
 
     async def send_message(self, event):
         await self.send(text_data=json.dumps(event["content"]))
@@ -357,7 +413,8 @@ class GamesConsumer(AsyncWebsocketConsumer):
 
     async def rematch_offered(self, event):
         """
-        If any player sends rematch offer the last asyncio task is cancelled, and we set new one
+        If any player sends rematch offer
+        the last asyncio task is cancelled, and we set new one
         that will be closed connection for both players after another 30s
         """
 
@@ -375,6 +432,12 @@ class GamesConsumer(AsyncWebsocketConsumer):
         # Sends message to the player that his opponent rejected his rematch offer
         await self.notify_opponent(event)
 
+        await self.close()
+
+    async def rematch_accepted(self, event):
+        """
+        When any player accepted rematch offer consumer will disconnect both players immediately.
+        """
         await self.close()
 
     async def close_after_delay(self, seconds):

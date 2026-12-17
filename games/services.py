@@ -395,8 +395,7 @@ def rematch_accept_and_create_new_game(previous_game_id: int, user: CustomUser) 
             .get(pk=previous_game_id)
         )
 
-        if previous_game.status != Game.Status.FINISHED:
-            raise TheGameIsNotOver
+        _check_game_status("rematch_accept", previous_game)
 
         # Lock both players to prevent creating 2 games at once (rematch accept vs matchmaking).
         # Users are always locked in the same order (based on ids) here and in create_game in matchmaking.

@@ -923,7 +923,7 @@ def test_rematch_accept_status_is_not_finished(test_game, game_status):
     test_game.status = game_status
     test_game.rematch_offered_by = Game.RematchState.OFFERED_BY_BLACK
     test_game.save()
-    with pytest.raises(TheGameIsNotOver):
+    with pytest.raises(InvalidGameStatus):
         rematch_accept_and_create_new_game(test_game.id, test_game.white_player)
 
 

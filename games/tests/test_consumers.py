@@ -433,6 +433,52 @@ async def test_receive_rematch_reject(connected_players):
     assert game.rematch_offered_by == Game.RematchState.REJECTED
 
 
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_receive_rematch_accept(connected_players):
+    """
+    In this test black accepted rematch_offer from white, expected that consumer will return to both players
+    new_game_id and rating_changes depends on the new game results [win, draw, lose].
+    White has 1200 rating and black has 1000 rating.
+
+    Rating_changes for white should be:
+    win:+8
+    draw:-8
+    lose:-24
+
+    Rating_changes for black should be:
+    win:+24
+    draw:+8
+    lose:-8
+    """
+
+    game, white_rating, black_rating, white_communicator, black_communicator = connected_players
+
+    # Set up game as Finished and field "rematch_offered_by" as "OFFERED_BY_WHITE"
+    game.status = Game.Status.FINISHED
+    game.rematch_offered_by = Game.RematchState.OFFERED_BY_WHITE
+    await database_sync_to_async(game.save)()
+
+    await black_communicator.send_to(text_data=json.dumps({"type": "rematch_accept"}))
+    black_response = await black_communicator.receive_from()
+    white_response = await white_communicator.receive_from()
+
+    black_data = json.loads(black_response)
+    white_data = json.loads(white_response)
+
+    assert black_data["type"] == "rematch_accepted"
+    assert "new_game_id" in black_data
+    assert black_data["rating_changes"]["win"] == 24
+    assert black_data["rating_changes"]["draw"] == 8
+    assert black_data["rating_changes"]["lose"] == -8
+
+    assert white_data["type"] == "rematch_accepted"
+    assert "new_game_id" in white_data
+    assert white_data["rating_changes"]["win"] == 8
+    assert white_data["rating_changes"]["draw"] == -8
+    assert white_data["rating_changes"]["lose"] == -24
+
+
 # Tests GamesConsumer disconnected
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)

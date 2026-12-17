@@ -261,14 +261,14 @@ def access_token(test_user_1):
 
 
 @pytest.fixture
-def access_token_black(test_game_status_waiting):
-    black_player = test_game_status_waiting.black_player
+def access_token_black(test_user_2):
+    black_player = test_user_2
     return str(RefreshToken.for_user(black_player).access_token)
 
 
 @pytest.fixture
-def access_token_white(test_game_status_waiting):
-    white_player = test_game_status_waiting.white_player
+def access_token_white(test_user_1):
+    white_player = test_user_1
     return str(RefreshToken.for_user(white_player).access_token)
 
 
