@@ -16,7 +16,7 @@ class FriendRequest(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
-class Friend(models.Model):
+class Friendship(models.Model):
     user_1 = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="user_1")
     user_2 = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="user_2")
     created_at = models.DateTimeField(auto_now_add=True)
