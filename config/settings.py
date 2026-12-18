@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     "accounts",
     "games",
     "matchmaking",
+    "friends",
 ]
 
 MIDDLEWARE = [
