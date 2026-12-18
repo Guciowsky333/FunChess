@@ -105,7 +105,7 @@ async def test_connect_both_players(test_game_status_waiting, access_token_black
     assert test_game_status_waiting.current_turn_started_at is not None
 
 
-# Checking the whole flow in receive in GamesConsumer related with adding ratings
+# Tests for resign type
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
 async def test_receive_resign(connected_players):
@@ -132,6 +132,58 @@ async def test_receive_resign(connected_players):
     assert game.finished_at is not None
     assert white_rating.rating == 1200 - 24
     assert black_rating.rating == 1000 + 24
+
+
+# Tests for draw types
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_receive_draw_offer(connected_players):
+    """
+    In this test white snet draw offer to his opponent, and we expected that our consumer will change filed
+    "draw_offered_by" inside our game as "WHITE" and sent message to black that white offer drwa.
+    """
+    game, white_rating, black_rating, white_communicator, black_communicator = connected_players
+
+    await white_communicator.send_to(text_data=json.dumps({"type": "draw_offer"}))
+
+    response = await black_communicator.receive_from()
+    data = json.loads(response)
+    assert data["player_id"] == white_communicator.scope["user"].id
+    assert data["type"] == "draw_offered"
+
+    # Refresh game to check if filed "draw_offered_by" has been changed correctly
+    await database_sync_to_async(game.refresh_from_db)()
+    assert game.draw_offered_by == Game.DrawOfferedBy.WHITE
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_receive_draw_offer_reject(connected_players):
+    """
+    In this test we manually change filed "draw_offered_by" as "WHITE" and expected that black player will be able
+    to reject this offer from white and that white will receive message about that and filed "draw_offered_by" will be
+    again empty
+    """
+
+    game, white_rating, black_rating, white_communicator, black_communicator = connected_players
+    game.draw_offered_by = Game.DrawOfferedBy.WHITE
+
+    await database_sync_to_async(game.save)()
+
+    # Only black can reject offer from white and only when filed "draw_offered_by" is not empty
+
+    await black_communicator.send_to(text_data=json.dumps({"type": "draw_reject"}))
+
+    response = await white_communicator.receive_from()
+    data = json.loads(response)
+    assert data["player_id"] == black_communicator.scope["user"].id
+    assert data["type"] == "draw_offer_rejected"
+
+    # Refresh game to check if filed "draw_offered_by" has been changed correctly
+    await database_sync_to_async(game.refresh_from_db)()
+    assert game.draw_offered_by is None
 
 
 @pytest.mark.asyncio
@@ -165,6 +217,53 @@ async def test_receive_draw_accept(connected_players):
 
     assert white_rating.rating == 1200 - 8
     assert black_rating.rating == 1000 + 8
+
+
+# Tests for move type
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_receive_first_move(connected_players):
+    """
+    In this test white made normal firs move from d2 to d4, and we expect that
+    the Move object will be created correctly, and our consumer will send a message about that move
+    to both players.
+
+    Additionally: We subtract from field "current_turn_started_at" 10 seconds to simulate that white thought about that
+    move for 10 seconds so we except that the initially white time remaining (600 s) will be 10 seconds shorter
+    and also after move white should gain increment 5 seconds. So the finally white time remaining after move
+    should be 600 - 10 + 5 = 595 seconds.
+    """
+    game, white_rating, black_rating, white_communicator, black_communicator = connected_players
+    # Set current_turn_started_at and save game
+    game.current_turn_started_at = timezone.now() - timedelta(seconds=10)
+    await database_sync_to_async(game.save)()
+
+    # Only white can make a first move
+    await white_communicator.send_to(text_data=json.dumps({"type": "move", "from_square": "d2", "to_square": "d4"}))
+
+    white_response = await white_communicator.receive_from()
+    black_response = await black_communicator.receive_from()
+    white_data = json.loads(white_response)
+    black_data = json.loads(black_response)
+
+    # Refresh game to get new current_turn_started_at
+    await database_sync_to_async(game.refresh_from_db)()
+
+    assert white_data["white_time_remaining"] == 595 and black_data["white_time_remaining"] == 595
+    # Black's time should be without changes
+    assert white_data["black_time_remaining"] == 600 and black_data["black_time_remaining"] == 600
+
+    # White made move so player id should be white's id
+    assert (
+        white_data["player_id"] == white_communicator.scope["user"].id
+        and black_data["player_id"] == white_communicator.scope["user"].id
+    )
+    assert white_data["last_move_from_square"] == "d2" and black_data["last_move_from_square"] == "d2"
+    assert white_data["last_move_to_square"] == "d4" and black_data["last_move_to_square"] == "d4"
+
+    assert await _move_exist(game, white_communicator.scope["user"], "d2", "d4")
 
 
 @pytest.mark.asyncio
@@ -231,53 +330,7 @@ async def test_receive_last_move_ended_the_game(connected_players, test_move_bef
     assert black_rating.rating == 1000 + 24
 
 
-# Checking the whole flow in receive in GamesConsumer not related with adding ratings
-
-
-@pytest.mark.asyncio
-@pytest.mark.django_db(transaction=True)
-async def test_receive_draw_offer(connected_players):
-    """
-    In this test white snet draw offer to his opponent, and we expected that our consumer will change filed
-    "draw_offered_by" inside our game as "WHITE" and sent message to black that white offer drwa.
-    """
-    game, white_rating, black_rating, white_communicator, black_communicator = connected_players
-
-    await white_communicator.send_to(text_data=json.dumps({"type": "draw_offer"}))
-
-    response = await black_communicator.receive_from()
-    data = json.loads(response)
-    assert data["player_id"] == white_communicator.scope["user"].id
-    assert data["type"] == "draw_offered"
-
-    # Refresh game to check if filed "draw_offered_by" has been changed correctly
-    await database_sync_to_async(game.refresh_from_db)()
-    assert game.draw_offered_by == Game.DrawOfferedBy.WHITE
-
-
-@pytest.mark.asyncio
-@pytest.mark.django_db(transaction=True)
-async def test_receive_draw_offer_reject(connected_players):
-    """
-    In this test we manually change filed "draw_offered_by" as "WHITE" and expected that black player will be able
-    to reject this offer from white and that white will receive message about that and filed "draw_offered_by" will be
-    again empty
-    """
-
-    game, white_rating, black_rating, white_communicator, black_communicator = connected_players
-    game.draw_offered_by = Game.DrawOfferedBy.WHITE
-    await database_sync_to_async(game.save)()
-
-    # Only black can reject offer from white and only when filed "draw_offered_by" is not empty
-    await black_communicator.send_to(text_data=json.dumps({"type": "draw_reject"}))
-    response = await white_communicator.receive_from()
-    data = json.loads(response)
-    assert data["player_id"] == black_communicator.scope["user"].id
-    assert data["type"] == "draw_offer_rejected"
-
-    # Refresh game to check if filed "draw_offered_by" has been changed correctly
-    await database_sync_to_async(game.refresh_from_db)()
-    assert game.draw_offered_by is None
+# Tests for chat type
 
 
 @database_sync_to_async
@@ -330,47 +383,100 @@ def _move_exist(game: Game, player: CustomUser, from_square: str, to_square: str
     ).exists()
 
 
+# Tests for rematch types
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
-async def test_receive_first_move(connected_players):
+async def test_receive_rematch_offer(connected_players):
     """
-    In this test white made normal firs move from d2 to d4, and we expect that
-    the Move object will be created correctly, and our consumer will send a message about that move
-    to both players.
-
-    Additionally: We subtract from field "current_turn_started_at" 10 seconds to simulate that white thought about that
-    move for 10 seconds so we except that the initially white time remaining (600 s) will be 10 seconds shorter
-    and also after move white should gain increment 5 seconds. So the finally white time remaining after move
-    should be 600 - 10 + 5 = 595 seconds.
+    In this test white sent rematch offer to black expected that filed "rematch_offered_by" inside the game will be
+    filed as "OFFERED_BY_WHITE" and that black consumer will receive message abut rematch offer sent by his opponent to him.
     """
     game, white_rating, black_rating, white_communicator, black_communicator = connected_players
-    # Set current_turn_started_at and save game
-    game.current_turn_started_at = timezone.now() - timedelta(seconds=10)
+
+    # Set up game status as finished because only them players can send rematches offer
+    game.status = Game.Status.FINISHED
     await database_sync_to_async(game.save)()
 
-    # Only white can make a first move
-    await white_communicator.send_to(text_data=json.dumps({"type": "move", "from_square": "d2", "to_square": "d4"}))
-
-    white_response = await white_communicator.receive_from()
+    # White sends rematch offer to black
+    await white_communicator.send_to(text_data=json.dumps({"type": "rematch_offer"}))
     black_response = await black_communicator.receive_from()
-    white_data = json.loads(white_response)
     black_data = json.loads(black_response)
+    assert black_data["player_id"] == white_communicator.scope["user"].id
+    assert black_data["type"] == "rematch_offer"
 
-    # Refresh game to get new current_turn_started_at
     await database_sync_to_async(game.refresh_from_db)()
+    assert game.rematch_offered_by == Game.RematchState.OFFERED_BY_WHITE
 
-    assert white_data["white_time_remaining"] == 595 and black_data["white_time_remaining"] == 595
-    # Black's time should be without changes
-    assert white_data["black_time_remaining"] == 600 and black_data["black_time_remaining"] == 600
-    # White made move so player id should be white's id
-    assert (
-        white_data["player_id"] == white_communicator.scope["user"].id
-        and black_data["player_id"] == white_communicator.scope["user"].id
-    )
-    assert white_data["last_move_from_square"] == "d2" and black_data["last_move_from_square"] == "d2"
-    assert white_data["last_move_to_square"] == "d4" and black_data["last_move_to_square"] == "d4"
 
-    assert await _move_exist(game, white_communicator.scope["user"], "d2", "d4")
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_receive_rematch_reject(connected_players):
+    """
+    In this test black player rejected rematch offer sent by white expected that white will receive message that his opponent rejected
+    his rematch offer and that field "rematch_offered_by" will be filled "REJECTED".
+    """
+    game, white_rating, black_rating, white_communicator, black_communicator = connected_players
+
+    # Set up game as Finished and field "rematch_offered_by" as "OFFERED_BY_WHITE"
+    game.status = Game.Status.FINISHED
+    game.rematch_offered_by = Game.RematchState.OFFERED_BY_WHITE
+    await database_sync_to_async(game.save)()
+
+    await black_communicator.send_to(text_data=json.dumps({"type": "rematch_reject"}))
+    white_response = await white_communicator.receive_from()
+    white_data = json.loads(white_response)
+
+    assert white_data["player_id"] == black_communicator.scope["user"].id
+    assert white_data["type"] == "rematch_reject"
+
+    await database_sync_to_async(game.refresh_from_db)()
+    assert game.rematch_offered_by == Game.RematchState.REJECTED
+
+
+@pytest.mark.asyncio
+@pytest.mark.django_db(transaction=True)
+async def test_receive_rematch_accept(connected_players):
+    """
+    In this test black accepted rematch_offer from white, expected that consumer will return to both players
+    new_game_id and rating_changes depends on the new game results [win, draw, lose].
+    White has 1200 rating and black has 1000 rating.
+
+    Rating_changes for white should be:
+    win:+8
+    draw:-8
+    lose:-24
+
+    Rating_changes for black should be:
+    win:+24
+    draw:+8
+    lose:-8
+    """
+
+    game, white_rating, black_rating, white_communicator, black_communicator = connected_players
+
+    # Set up game as Finished and field "rematch_offered_by" as "OFFERED_BY_WHITE"
+    game.status = Game.Status.FINISHED
+    game.rematch_offered_by = Game.RematchState.OFFERED_BY_WHITE
+    await database_sync_to_async(game.save)()
+
+    await black_communicator.send_to(text_data=json.dumps({"type": "rematch_accept"}))
+    black_response = await black_communicator.receive_from()
+    white_response = await white_communicator.receive_from()
+
+    black_data = json.loads(black_response)
+    white_data = json.loads(white_response)
+
+    assert black_data["type"] == "rematch_accepted"
+    assert "new_game_id" in black_data
+    assert black_data["rating_changes"]["win"] == 24
+    assert black_data["rating_changes"]["draw"] == 8
+    assert black_data["rating_changes"]["lose"] == -8
+
+    assert white_data["type"] == "rematch_accepted"
+    assert "new_game_id" in white_data
+    assert white_data["rating_changes"]["win"] == 8
+    assert white_data["rating_changes"]["draw"] == -8
+    assert white_data["rating_changes"]["lose"] == -24
 
 
 # Tests GamesConsumer disconnected

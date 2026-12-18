@@ -2,7 +2,11 @@ class InvalidAction(Exception):
     pass
 
 
-class DrawOfferAlreadyExists(Exception):
+class YouAlreadySentDrawOffer(Exception):
+    pass
+
+
+class OpponentAlreadySentDrawOffer(Exception):
     pass
 
 
@@ -10,7 +14,19 @@ class DrawOfferNotFound(Exception):
     pass
 
 
+class NotYourTurn(Exception):
+    pass
+
+
 class NotOpponentDrawOffer(Exception):
+    pass
+
+
+class YouCantAcceptYourOwnDrawOffer(Exception):
+    pass
+
+
+class YouCantRejectYourOwnDrawOffer(Exception):
     pass
 
 
@@ -19,6 +35,10 @@ class ExceededTimeError(Exception):
 
 
 class PlayerDoesNotBelongToGameError(Exception):
+    pass
+
+
+class InvalidGameStatus(Exception):
     pass
 
 
@@ -43,4 +63,32 @@ class TooLongMessage(Exception):
 
 
 class TheGameIsNotOver(Exception):
+    pass
+
+
+class PlayersAlreadyInGame(Exception):
+    pass
+
+
+class TheRematchAlreadyAccepted(Exception):
+    pass
+
+
+class TheRematchOfferNotSent(Exception):
+    pass
+
+
+class TheRematchOfferAlreadySent(Exception):
+    pass
+
+
+class YouCantRejectYourOwnRematchOffer(Exception):
+    pass
+
+
+class YouCantAcceptYourOwnRematchOffer(Exception):
+    pass
+
+
+class TheRematchOfferAlreadyRejected(Exception):
     pass

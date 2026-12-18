@@ -40,12 +40,12 @@ def find_opponent_with_large_range(
         best_candidate = finding_opponent(user_matchmaking_entry, time_control, tolerance)
         # If task find the opponent for user
         if best_candidate:
-            # Calculates ratings changes after the game to show them for the players before the game has beed started
-            user_rating_changes, opponent_rating_changes = show_ratings_changes(user_matchmaking_entry, best_candidate)
-
             user_opponent = best_candidate.user
             user = user_matchmaking_entry.user
             game_id = create_game(user_opponent, user_matchmaking_entry.user, time_control)
+
+            # Calculates ratings changes after the game to show them for the players before the game has beed started
+            user_rating_changes, opponent_rating_changes = show_ratings_changes(game_id, user)
 
             # Removes both MatchmakingEntry objects and revoke last task for user's opponent if exist
             if best_candidate.pending_task_id:

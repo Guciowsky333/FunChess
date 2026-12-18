@@ -44,6 +44,7 @@ def test_check_opponent_time_white_win(test_game_with_updated_ratings):
     game, white_rating, black_rating = test_game_with_updated_ratings
     game.status = Game.Status.IN_PROGRESS
     game.save()
+
     # White made the first move
     process_move(game, game.white_player, "d2d4")
 
