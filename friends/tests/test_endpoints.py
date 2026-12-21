@@ -44,6 +44,25 @@ class TestFriendRequestViewSet:
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
     # Post method
+    @pytest.mark.parametrize(
+        "body, expected_message",
+        [
+            pytest.param({"sent_to": 999}, 'Invalid pk "999" - object does not exist.', id="User not exists"),
+            pytest.param(
+                {"sent_to": "str"},
+                "Incorrect type. Expected pk value, received str.",
+                id="Invalid type field 'sent_to'",
+            ),
+            pytest.param({"sent_to": ""}, "This field may not be null.", id="Field 'sent_to' is empty"),
+            pytest.param({}, "This field is required.", id="Body is empty"),
+        ],
+    )
+    def test_post_return_400_invalid_body(self, body, expected_message, test_user_1):
+        self.client.force_authenticate(test_user_1)
+        response = self.client.post(self.url, body)
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.data["sent_to"][0] == expected_message
+
     def test_post_return_400_sending_request_to_yourself(self, test_user_1):
         """
         In this test test_user_1 tries to send friend request to themselves which should result as error
