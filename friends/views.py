@@ -1,4 +1,5 @@
 # Create your views here.
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
@@ -35,6 +36,28 @@ class FriendRequestViewSet(
             return FriendRequestListSerializer
         return FriendRequestCreateSerializer
 
+    @extend_schema(
+        summary="Create FriendRequest",
+        description="""
+        Creates FriendRequest object to provided in body user.
+        
+        Additionally: When provided user has already sent friend request to request user it means
+        that both of them want to become friends so endpoint immediately creates Friendship model for them instead of 
+        creating another FriendRequest.
+
+        Business rules:
+        - Authentication required.
+        - Field "sent_to" is required and user with this id must exist.
+        - Request user can't provided themselves in body as sent_to.
+        - Request user can't create FriendRequest more than one to the same user in body.
+        - Request user and provided user can't already be friends.
+        """,
+        responses={
+            201: OpenApiResponse(description="FriendRequest or Friendship models created successfully"),
+            401: OpenApiResponse(description="Unauthorized"),
+            400: OpenApiResponse(description="Validation error"),
+        },
+    )
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
