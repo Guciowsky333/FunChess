@@ -211,3 +211,8 @@ class TestFriendRequestViewSet:
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["message"] == "Friend Request accepted successfully"
+
+    def test_patch_request_accepted_unauthenticated(self, test_friend_request):
+        self.client.force_authenticate(None)
+        response = self.client.patch(f"{self.url}{test_friend_request.id}/accept_friend_request/")
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
