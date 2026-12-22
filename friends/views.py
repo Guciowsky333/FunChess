@@ -84,7 +84,7 @@ class FriendRequestViewSet(
     @extend_schema(
         summary="Accept a friend request",
         description="""
-          Accepts the provided friend request.
+          Accepts the provided friend request and changed its status as ACCEPTED
 
           Business rules:
           - Authentication is required, otherwise 401 is returned.
@@ -118,6 +118,24 @@ class FriendRequestViewSet(
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+    @extend_schema(
+        summary="Reject a friend request",
+        description="""
+              Rejects the provided friend request and changed its status as REJECTED
+
+              Business rules:
+              - Authentication is required, otherwise 401 is returned.
+              - The friend request must exist, otherwise 404 is returned.
+              - The friend request must be addressed to the requesting user, otherwise 404 is returned.
+              - The friend request must have status WAITING, otherwise 404 is returned (400 if the status changes while the request is being processed).
+              """,
+        responses={
+            200: OpenApiResponse(description="Friend request rejected successfully"),
+            400: OpenApiResponse(description="Friend request is no longer waiting (status changed during the request)"),
+            401: OpenApiResponse(description="Unauthorized"),
+            404: OpenApiResponse(description="Friend request not found"),
+        },
+    )
     @action(detail=True, methods=["patch"])
     def reject_friend_request(self, request, pk=None):
         friend_request = self.get_object()
