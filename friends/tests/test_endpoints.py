@@ -170,7 +170,7 @@ class TestFriendRequestViewSet:
         )
 
     # Action patch accept_friend_request
-    def test_patch_return_404_not_exist_request(self, test_user_1):
+    def test_patch_accept_return_404_not_exist_request(self, test_user_1):
         self.client.force_authenticate(test_user_1)
         response = self.client.patch(f"{self.url}not_exist_id/accept_friend_request/")
         assert response.status_code == status.HTTP_404_NOT_FOUND
@@ -182,7 +182,7 @@ class TestFriendRequestViewSet:
             pytest.param(FriendRequest.Status.REJECTED, id="Status REJECTED"),
         ],
     )
-    def test_patch_return_404_different_status_than_waiting(self, test_friend_request, request_status):
+    def test_patch_accept_return_404_different_status_than_waiting(self, test_friend_request, request_status):
         """
         Queryset in view take into accounts only friend request that have status WAITING so when user provided
         friend request with different status than WAITING endpoint should return 404.
@@ -196,7 +196,7 @@ class TestFriendRequestViewSet:
         response = self.client.patch(f"{self.url}{test_friend_request.id}/accept_friend_request/")
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_patch_request_not_sent_to_user(self, test_user_1, test_friend_request):
+    def test_patch_accept_request_not_sent_to_user(self, test_user_1, test_friend_request):
         """
         In this test test_user_1 provided exsited id of friend request but this request is not his request
         so endpoint should return 404 and user shouldn't even know that not his request with correct id exists.
@@ -205,14 +205,40 @@ class TestFriendRequestViewSet:
         response = self.client.patch(f"{self.url}{test_friend_request.id}/accept_friend_request/")
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_patch_request_accepted(self, test_friend_request):
+    def test_patch_accept_request_accepted(self, test_friend_request):
         self.client.force_authenticate(test_friend_request.sent_to)
         response = self.client.patch(f"{self.url}{test_friend_request.id}/accept_friend_request/")
 
         assert response.status_code == status.HTTP_200_OK
         assert response.data["message"] == "Friend Request accepted successfully"
 
-    def test_patch_request_accepted_unauthenticated(self, test_friend_request):
+    def test_patch_accept_request_accepted_unauthenticated(self, test_friend_request):
         self.client.force_authenticate(None)
         response = self.client.patch(f"{self.url}{test_friend_request.id}/accept_friend_request/")
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+    # Action patch reject_friend_request
+    def test_patch_reject_return_404_not_exist_request(self, test_user_1):
+        self.client.force_authenticate(test_user_1)
+        response = self.client.patch(f"{self.url}not_exist_id/reject_friend_request/")
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_patch_reject_request_not_sent_to_user(self, test_user_1, test_friend_request):
+        """
+        In this test test_user_1 provided exsited id of friend request but this request is not his request
+        so endpoint should return 404 and user shouldn't even know that not his request with correct id exists.
+        """
+        self.client.force_authenticate(test_user_1)
+        response = self.client.patch(f"{self.url}{test_friend_request.id}/reject_friend_request/")
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_patch_reject_request_rejected(self, test_friend_request):
+        self.client.force_authenticate(test_friend_request.sent_to)
+        response = self.client.patch(f"{self.url}{test_friend_request.id}/reject_friend_request/")
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["message"] == "Friend Request rejected successfully"
+
+    def test_patch_reject_request_unauthenticated(self, test_friend_request):
+        self.client.force_authenticate(None)
+        response = self.client.patch(f"{self.url}{test_friend_request.id}/reject_friend_request/")
         assert response.status_code == status.HTTP_401_UNAUTHORIZED

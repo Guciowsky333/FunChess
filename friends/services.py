@@ -69,3 +69,17 @@ def accept_friend_request(friend_request_id: int) -> None:
         friend_request.save()
 
         _create_friendship_for_users(friend_request.sent_by, friend_request.sent_to)
+
+
+def reject_friend_request(friend_request_id: int) -> None:
+    """
+    Takes friend_request by id in the same way as in "accept_friend_request" and changed it status as REJECTED
+    """
+    with transaction.atomic():
+        # Lock friend_request
+        friend_request = FriendRequest.objects.select_for_update().get(pk=friend_request_id)
+
+        if friend_request.status != FriendRequest.Status.WAITING:
+            raise InvalidFriendRequestStatus
+        friend_request.status = FriendRequest.Status.REJECTED
+        friend_request.save()

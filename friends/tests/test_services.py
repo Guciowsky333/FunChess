@@ -3,7 +3,12 @@ from django.db.models import Q
 
 from friends.exceptions import InvalidFriendRequestStatus
 from friends.models import FriendRequest, Friendship
-from friends.services import _create_friendship_for_users, accept_friend_request, auto_accept_mutual_request
+from friends.services import (
+    _create_friendship_for_users,
+    accept_friend_request,
+    auto_accept_mutual_request,
+    reject_friend_request,
+)
 
 
 # Tests for "_create_friendship_for_users" function
@@ -76,3 +81,26 @@ def test_accept_friend_request_wrong_status(test_friend_request, status):
 
     with pytest.raises(InvalidFriendRequestStatus):
         accept_friend_request(test_friend_request.id)
+
+
+# Tests for 'reject_friend_request' function
+def test_reject_friend_request(test_friend_request):
+    reject_friend_request(test_friend_request.id)
+    test_friend_request.refresh_from_db()
+
+    assert test_friend_request.status == FriendRequest.Status.REJECTED
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        pytest.param(FriendRequest.Status.ACCEPTED, id="Status ACCEPTED"),
+        pytest.param(FriendRequest.Status.REJECTED, id="Status REJECTED"),
+    ],
+)
+def test_reject_friend_request_wrong_status(test_friend_request, status):
+    test_friend_request.status = status
+    test_friend_request.save()
+
+    with pytest.raises(InvalidFriendRequestStatus):
+        reject_friend_request(test_friend_request.id)

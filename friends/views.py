@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from friends.exceptions import InvalidFriendRequestStatus
 from friends.models import FriendRequest
 from friends.serializers import FriendRequestCreateSerializer, FriendRequestListSerializer
-from friends.services import accept_friend_request, auto_accept_mutual_request
+from friends.services import accept_friend_request, auto_accept_mutual_request, reject_friend_request
 
 
 class FriendRequestPagination(PageNumberPagination):
@@ -107,6 +107,25 @@ class FriendRequestViewSet(
             return Response(
                 {
                     "message": "Friend Request accepted successfully",
+                },
+                status=status.HTTP_200_OK,
+            )
+        except InvalidFriendRequestStatus:
+            return Response(
+                {
+                    "error": "Provided Friend Request has't status WAITING",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    @action(detail=True, methods=["patch"])
+    def reject_friend_request(self, request, pk=None):
+        friend_request = self.get_object()
+        try:
+            reject_friend_request(friend_request.id)
+            return Response(
+                {
+                    "message": "Friend Request rejected successfully",
                 },
                 status=status.HTTP_200_OK,
             )
