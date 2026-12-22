@@ -168,3 +168,46 @@ class TestFriendRequestViewSet:
             response.data["message"]
             == f"Player {test_user_sent_to.username} has already sent request friend to you so now you become friends"
         )
+
+    # Action patch accept_friend_request
+    def test_patch_return_404_not_exist_request(self, test_user_1):
+        self.client.force_authenticate(test_user_1)
+        response = self.client.patch(f"{self.url}not_exist_id/accept_friend_request/")
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    @pytest.mark.parametrize(
+        "request_status",
+        [
+            pytest.param(FriendRequest.Status.ACCEPTED, id="Status ACCEPTED"),
+            pytest.param(FriendRequest.Status.REJECTED, id="Status REJECTED"),
+        ],
+    )
+    def test_patch_return_404_different_status_than_waiting(self, test_friend_request, request_status):
+        """
+        Queryset in view take into accounts only friend request that have status WAITING so when user provided
+        friend request with different status than WAITING endpoint should return 404.
+        """
+
+        # Change status of provided friend_request
+        test_friend_request.status = request_status
+        test_friend_request.save()
+
+        self.client.force_authenticate(test_friend_request.sent_to)
+        response = self.client.patch(f"{self.url}{test_friend_request.id}/accept_friend_request/")
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_patch_request_not_sent_to_user(self, test_user_1, test_friend_request):
+        """
+        In this test test_user_1 provided exsited id of friend request but this request is not his request
+        so endpoint should return 404 and user shouldn't even know that not his request with correct id exists.
+        """
+        self.client.force_authenticate(test_user_1)
+        response = self.client.patch(f"{self.url}{test_friend_request.id}/accept_friend_request/")
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_patch_request_accepted(self, test_friend_request):
+        self.client.force_authenticate(test_friend_request.sent_to)
+        response = self.client.patch(f"{self.url}{test_friend_request.id}/accept_friend_request/")
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["message"] == "Friend Request accepted successfully"

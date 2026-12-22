@@ -1,10 +1,12 @@
+import pytest
 from django.db.models import Q
 
+from friends.exceptions import InvalidFriendRequestStatus
 from friends.models import FriendRequest, Friendship
-from friends.services import auto_accept_mutual_request, create_friendship_for_users
+from friends.services import _create_friendship_for_users, accept_friend_request, auto_accept_mutual_request
 
 
-# Tests for "create_friendship_for_users" function
+# Tests for "_create_friendship_for_users" function
 def test_create_friendship_for_users(test_user_with_lower_id, test_user_with_higher_id):
     """
     Expected that our function will create a friendship between two users, and it will sort
@@ -12,7 +14,7 @@ def test_create_friendship_for_users(test_user_with_lower_id, test_user_with_hig
     and field user_2 as "test_user_with_higher_id.
     """
 
-    create_friendship_for_users(test_user_with_higher_id, test_user_with_lower_id)
+    _create_friendship_for_users(test_user_with_higher_id, test_user_with_lower_id)
     assert Friendship.objects.filter(user_1=test_user_with_lower_id, user_2=test_user_with_higher_id).exists()
 
 
@@ -34,7 +36,7 @@ def test_auto_accept_mutual_request_mutual_request(test_user_sent_by, test_user_
     create Friendship object between both of them and return True.
     """
 
-    # Creats FriendRequest object where as sent_by sets 'test_user_sent_to' and as sent_to sets 'test_user_sent_by'
+    # Creates FriendRequest object where as sent_by sets 'test_user_sent_to' and as sent_to sets 'test_user_sent_by'
     FriendRequest.objects.create(
         sent_by=test_user_sent_to,
         sent_to=test_user_sent_by,
@@ -47,3 +49,30 @@ def test_auto_accept_mutual_request_mutual_request(test_user_sent_by, test_user_
     assert Friendship.objects.filter(
         Q(user_1=test_user_sent_by, user_2=test_user_sent_to) | Q(user_1=test_user_sent_to, user_2=test_user_sent_by)
     ).exists()
+
+
+# Tests for 'accept_friend_request'
+def test_accept_friend_request(test_friend_request):
+    accept_friend_request(test_friend_request.id)
+    test_friend_request.refresh_from_db()
+
+    sent_to = test_friend_request.sent_to
+    sent_by = test_friend_request.sent_by
+
+    assert test_friend_request.status == FriendRequest.Status.ACCEPTED
+    assert Friendship.objects.filter(Q(user_1=sent_by, user_2=sent_to) | Q(user_1=sent_to, user_2=sent_by)).exists()
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        pytest.param(FriendRequest.Status.ACCEPTED, id="Status ACCEPTED"),
+        pytest.param(FriendRequest.Status.REJECTED, id="Status REJECTED"),
+    ],
+)
+def test_accept_friend_request_wrong_status(test_friend_request, status):
+    test_friend_request.status = status
+    test_friend_request.save()
+
+    with pytest.raises(InvalidFriendRequestStatus):
+        accept_friend_request(test_friend_request.id)

@@ -1,10 +1,11 @@
 from django.db import transaction
 
 from accounts.models import CustomUser
+from friends.exceptions import InvalidFriendRequestStatus
 from friends.models import FriendRequest, Friendship
 
 
-def create_friendship_for_users(user1: CustomUser, user2: CustomUser) -> None:
+def _create_friendship_for_users(user1: CustomUser, user2: CustomUser) -> None:
     """
     Creates a friendship between user1 and user2
 
@@ -46,7 +47,25 @@ def auto_accept_mutual_request(sent_by: CustomUser, sent_to: CustomUser) -> bool
             friend_request_from_sent_to.save()
 
             # Creates Friendship for both players
-            create_friendship_for_users(sent_by, sent_to)
+            _create_friendship_for_users(sent_by, sent_to)
 
             friends = True
         return friends
+
+
+def accept_friend_request(friend_request_id: int) -> None:
+    """
+    Takes provided friend_request by id (at this point we are sure that this friend_request exists, and it was
+    sent to our user because our queryset in view already checked it) locks it and checks it's status (must be WAITING) to prevent
+    accepting and rejecting friend request at the same time. Changed status as ACCEPTED and creates Friendship object for both players.
+    """
+    with transaction.atomic():
+        # Lock friend_request
+        friend_request = FriendRequest.objects.select_for_update().get(pk=friend_request_id)
+
+        if friend_request.status != FriendRequest.Status.WAITING:
+            raise InvalidFriendRequestStatus
+        friend_request.status = FriendRequest.Status.ACCEPTED
+        friend_request.save()
+
+        _create_friendship_for_users(friend_request.sent_by, friend_request.sent_to)

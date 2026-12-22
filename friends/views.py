@@ -1,13 +1,15 @@
 # Create your views here.
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import mixins, status, viewsets
+from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from friends.exceptions import InvalidFriendRequestStatus
 from friends.models import FriendRequest
 from friends.serializers import FriendRequestCreateSerializer, FriendRequestListSerializer
-from friends.services import auto_accept_mutual_request
+from friends.services import accept_friend_request, auto_accept_mutual_request
 
 
 class FriendRequestPagination(PageNumberPagination):
@@ -78,3 +80,22 @@ class FriendRequestViewSet(
         return Response(
             {"message": f"Friend Request sent to {sent_to.username} successfully"}, status=status.HTTP_201_CREATED
         )
+
+    @action(detail=True, methods=["patch"])
+    def accept_friend_request(self, request, pk=None):
+        friend_request = self.get_object()
+        try:
+            accept_friend_request(friend_request.id)
+            return Response(
+                {
+                    "message": "Friend Request accepted successfully",
+                },
+                status=status.HTTP_200_OK,
+            )
+        except InvalidFriendRequestStatus:
+            return Response(
+                {
+                    "error": "Provided Friend Request has't status WAITING",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )

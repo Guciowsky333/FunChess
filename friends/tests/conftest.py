@@ -67,3 +67,12 @@ def test_friend_request_test_user_1_older(test_user_1, test_user_sent_by):
         sent_to=test_user_1,
         created_at=timezone.now() - timezone.timedelta(days=2),
     )
+
+
+@pytest.fixture
+def test_friend_request(test_user_sent_by, test_user_sent_to):
+    return FriendRequest.objects.create(
+        sent_by=test_user_sent_by,
+        sent_to=test_user_sent_to,
+        status=FriendRequest.Status.WAITING,
+    )
