@@ -242,3 +242,39 @@ class TestFriendRequestViewSet:
         self.client.force_authenticate(None)
         response = self.client.patch(f"{self.url}{test_friend_request.id}/reject_friend_request/")
         assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+@pytest.mark.django_db
+class TestFriendshipViewSet:
+    url = "/api/friends/"
+    client = APIClient()
+
+    def test_list_friends(self, test_friendship_older, test_friendship_newer, test_user_1):
+        """
+        In this test test_user_1 is user_1 in 'test_friendship_newer' and in 'test_friendship_older'
+        wants to check his list of friends. Expected that endpoint returns to him only information about
+        fields user_2  in both friendship models because endpoint should return information about request user's
+        friends in this case abut user_2 in both case.
+        """
+
+        self.client.force_authenticate(test_user_1)
+        response = self.client.get(self.url)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["count"] == 2
+
+        # First should be the older one so 'test_friendship_older'
+        assert response.data["results"][0]["id"] == test_friendship_newer.id
+        assert response.data["results"][0]["friend"]["id"] == test_friendship_newer.user_2.id
+        assert response.data["results"][0]["friend"]["username"] == test_friendship_newer.user_2.username
+
+        # Second should be the older one
+        assert response.data["results"][1]["id"] == test_friendship_older.id
+        assert response.data["results"][1]["friend"]["id"] == test_friendship_older.user_2.id
+        assert response.data["results"][1]["friend"]["username"] == test_friendship_older.user_2.username
+
+    def test_list_friends_unauthenticated(self):
+        self.client.force_authenticate(None)
+        response = self.client.get(self.url)
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED

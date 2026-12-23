@@ -1,4 +1,5 @@
 # Create your views here.
+from django.db.models import Q
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
@@ -7,12 +8,16 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from friends.exceptions import InvalidFriendRequestStatus
-from friends.models import FriendRequest
-from friends.serializers import FriendRequestCreateSerializer, FriendRequestListSerializer
+from friends.models import FriendRequest, Friendship
+from friends.serializers import FriendRequestCreateSerializer, FriendRequestListSerializer, FriendshipSerializer
 from friends.services import accept_friend_request, auto_accept_mutual_request, reject_friend_request
 
 
 class FriendRequestPagination(PageNumberPagination):
+    page_size = 10
+
+
+class FriendshipPagination(PageNumberPagination):
     page_size = 10
 
 
@@ -154,3 +159,19 @@ class FriendRequestViewSet(
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+
+class FriendshipViewSet(
+    mixins.ListModelMixin,
+    viewsets.GenericViewSet,
+):
+    permission_classes = [IsAuthenticated]
+    pagination_class = FriendshipPagination
+    serializer_class = FriendshipSerializer
+
+    def get_queryset(self):
+        return (
+            Friendship.objects.filter(Q(user_1=self.request.user) | Q(user_2=self.request.user))
+            .select_related("user_1", "user_2")
+            .order_by("-created_at")
+        )

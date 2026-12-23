@@ -2,7 +2,7 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import CustomUser
-from friends.models import FriendRequest
+from friends.models import FriendRequest, Friendship
 
 
 @pytest.fixture
@@ -75,4 +75,20 @@ def test_friend_request(test_user_sent_by, test_user_sent_to):
         sent_by=test_user_sent_by,
         sent_to=test_user_sent_to,
         status=FriendRequest.Status.WAITING,
+    )
+
+
+@pytest.fixture
+def test_friendship_older(test_user_1, test_user_2):
+    return Friendship.objects.create(
+        user_1=test_user_1,
+        user_2=test_user_2,
+    )
+
+
+@pytest.fixture
+def test_friendship_newer(test_user_1, test_user_sent_to):
+    return Friendship.objects.create(
+        user_1=test_user_1,
+        user_2=test_user_sent_to,
     )

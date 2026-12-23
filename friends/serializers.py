@@ -1,6 +1,8 @@
 from django.db.models import Q
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from accounts.models import CustomUser
 from friends.models import FriendRequest, Friendship
 
 
@@ -9,7 +11,7 @@ class FriendRequestListSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = FriendRequest
-        fields = ["id", "sent_by", "sent_by_username", "sent_to", "status"]
+        fields = ["id", "sent_by", "sent_by_username", "sent_to", "status", "created_at"]
 
 
 class FriendRequestCreateSerializer(serializers.ModelSerializer):
@@ -33,3 +35,27 @@ class FriendRequestCreateSerializer(serializers.ModelSerializer):
         if Friendship.objects.filter(Q(user_1=sent_by, user_2=sent_to) | Q(user_1=sent_to, user_2=sent_by)).exists():
             raise serializers.ValidationError("You are already friends with provided player")
         return data
+
+
+class FriendSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CustomUser
+        fields = ["id", "username", "avatar"]
+
+
+class FriendshipSerializer(serializers.ModelSerializer):
+    friend = serializers.SerializerMethodField()
+
+    @extend_schema_field(FriendSerializer)
+    def get_friend(self, obj):
+        """
+        Return request user's friend id, username and avatar
+        """
+        request_user = self.context["request"].user
+        if obj.user_1 == request_user:
+            return FriendSerializer(obj.user_2).data
+        return FriendSerializer(obj.user_1).data
+
+    class Meta:
+        model = Friendship
+        fields = ["id", "friend", "created_at"]
