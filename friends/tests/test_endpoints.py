@@ -249,6 +249,7 @@ class TestFriendshipViewSet:
     url = "/api/friends/"
     client = APIClient()
 
+    # List method
     def test_list_friends(self, test_friendship_older, test_friendship_newer, test_user_1):
         """
         In this test test_user_1 is user_1 in 'test_friendship_newer' and in 'test_friendship_older'
@@ -277,4 +278,44 @@ class TestFriendshipViewSet:
         self.client.force_authenticate(None)
         response = self.client.get(self.url)
 
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+
+    # Delete method
+    @pytest.mark.parametrize(
+        "users",
+        [
+            pytest.param("user_1", id="User_1"),
+            pytest.param("user_2", id="User_2"),
+        ],
+    )
+    def test_delete_friendship(self, test_friendship_older, users):
+        """
+        Only users inside the friendship model (user_1 or user_2) can delete their friendship model.
+        """
+        if users == "user_1":
+            self.client.force_authenticate(test_friendship_older.user_1)
+        elif users == "user_2":
+            self.client.force_authenticate(test_friendship_older.user_2)
+        response = self.client.delete(f"{self.url}{test_friendship_older.id}/")
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+
+        assert not Friendship.objects.filter(id=test_friendship_older.id).exists()
+
+    def test_delete_friendship_return_404_user_not_belongs(self, test_friendship_older, test_user_sent_by):
+        """
+        In this test we check if our endpoint correctly will return 404 for user who provided not him friendship id.
+        test_user_sent_by not belongs to "test_friendship_older" so endpoint should return 404.
+        """
+        self.client.force_authenticate(test_user_sent_by)
+        response = self.client.delete(f"{self.url}{test_friendship_older.id}/")
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_delete_friendship_return_404_not_existing_friendship(self, test_user_1):
+        self.client.force_authenticate(test_user_1)
+        response = self.client.delete(f"{self.url}not_existing_id/")
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_delete_friendship_unauthenticated(self):
+        self.client.force_authenticate(None)
+        response = self.client.delete(self.url)
         assert response.status_code == status.HTTP_401_UNAUTHORIZED

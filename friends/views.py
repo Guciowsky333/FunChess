@@ -163,6 +163,7 @@ class FriendRequestViewSet(
 
 class FriendshipViewSet(
     mixins.ListModelMixin,
+    mixins.DestroyModelMixin,
     viewsets.GenericViewSet,
 ):
     permission_classes = [IsAuthenticated]
