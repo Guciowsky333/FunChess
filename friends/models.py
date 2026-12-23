@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.db.models import F, Q
 
 # Create your models here.
 
@@ -22,4 +23,7 @@ class Friendship(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        constraints = [models.UniqueConstraint(fields=["user_1", "user_2"], name="unique_friend")]
+        constraints = [
+            models.UniqueConstraint(fields=["user_1", "user_2"], name="unique_friend"),
+            models.CheckConstraint(condition=Q(user_1__lt=F("user_2")), name="friendship_id_user_1_lt_user_2"),
+        ]
