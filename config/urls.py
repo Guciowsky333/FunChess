@@ -26,4 +26,5 @@ urlpatterns = [
     path("api/accounts/", include("accounts.urls")),
     path("api/matchmaking/", include("matchmaking.urls")),
     path("api/games/", include("games.urls")),
+    path("api/friends/", include("friends.urls")),
 ]

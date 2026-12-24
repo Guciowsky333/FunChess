@@ -1,0 +1,2 @@
+class InvalidFriendRequestStatus(Exception):
+    pass
