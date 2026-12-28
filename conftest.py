@@ -1,8 +1,14 @@
 import pytest
+from django.core.cache import cache
 
 from accounts.models import CustomUser
 from config.celery import app
 from games.models import TimeControl
+
+
+@pytest.fixture(autouse=True)
+def cache_clear():
+    cache.clear()
 
 
 @pytest.fixture(autouse=True)
