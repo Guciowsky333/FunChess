@@ -1,5 +1,3 @@
-import redis
-
 from config.redis_client import r
 from presence.services import add_channel_name_to_cache
 
@@ -34,9 +32,6 @@ def test_add_channel_name_to_cache_key_exist(test_user_1):
     that our function doesn't overwrite anything in our cache_key and will just add new test_channel_name
     on the end of our cache_key.
     """
-
-    # Taking redis object
-    r = redis.Redis(host="redis", port=6379, db=0, decode_responses=True)
 
     # Adding first channel_name into our cache_key
     cache_key = f"user_{test_user_1.id}_online"
