@@ -1,10 +1,11 @@
 import json
 
+from asgiref.sync import sync_to_async
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
 
 from presence.exceptions import InvalidBody
-from presence.services import add_channel_name_to_cache, update_last_seen
+from presence.services import add_channel_name_to_cache, remove_channel_name_from_cache, update_last_seen
 from presence.validations import validate_presence_request
 
 
@@ -18,13 +19,18 @@ class PresenceConsumer(AsyncWebsocketConsumer):
             return
 
         # Add user's channel_name into cache
-        add_channel_name_to_cache(self.channel_name, user)
+        await sync_to_async(add_channel_name_to_cache)(self.channel_name, user)
+
         # Update field last_seen
         await database_sync_to_async(update_last_seen)(user)
         await self.accept()
 
     async def disconnect(self, close_code):
-        pass
+        user = self.scope["user"]
+        if not user.is_authenticated:
+            return
+        await sync_to_async(remove_channel_name_from_cache)(self.channel_name, user)
+        await database_sync_to_async(update_last_seen)(user)
 
     async def receive(self, text_data):
         try:
@@ -40,7 +46,7 @@ class PresenceConsumer(AsyncWebsocketConsumer):
             return
 
         # Refresh user's presence in cache by adding his channel_name again into cache
-        add_channel_name_to_cache(self.channel_name, self.scope["user"])
+        await sync_to_async(add_channel_name_to_cache)(self.channel_name, self.scope["user"])
         # Update field last_seen
         await database_sync_to_async(update_last_seen)(self.scope["user"])
         return

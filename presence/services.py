@@ -21,7 +21,19 @@ def add_channel_name_to_cache(channel_name: str, user: CustomUser) -> None:
         pipe.execute()
 
 
-def update_last_seen(user: CustomUser):
+def update_last_seen(user: CustomUser) -> None:
     now = timezone.now()
     user.last_seen = now
     user.save()
+
+
+def remove_channel_name_from_cache(channel_name: str, user: CustomUser) -> None:
+    """
+    If user disconnected from PresenceConsumer this function will immediately remove his channel_name from
+    his cache_key in format "user_{user.id}_online" and because of if user disconnected his last connection
+    with PresenceConsumer his cache_key will be immediately empty instead of waiting 60s for TTL.
+    """
+
+    cache_key = f"user_{user.id}_online"
+
+    r.srem(cache_key, channel_name)
