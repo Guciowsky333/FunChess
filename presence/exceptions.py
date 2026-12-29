@@ -1,0 +1,2 @@
+class InvalidBody(Exception):
+    pass

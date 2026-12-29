@@ -1,3 +1,5 @@
+from django.utils import timezone
+
 from accounts.models import CustomUser
 from config.redis_client import r
 
@@ -17,3 +19,9 @@ def add_channel_name_to_cache(channel_name: str, user: CustomUser) -> None:
         pipe.sadd(cache_key, channel_name)
         pipe.expire(cache_key, 60)
         pipe.execute()
+
+
+def update_last_seen(user: CustomUser):
+    now = timezone.now()
+    user.last_seen = now
+    user.save()
