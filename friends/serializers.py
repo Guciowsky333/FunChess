@@ -3,6 +3,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from accounts.models import CustomUser
+from config.redis_client import r
 from friends.models import FriendRequest, Friendship
 
 
@@ -38,9 +39,34 @@ class FriendRequestCreateSerializer(serializers.ModelSerializer):
 
 
 class FriendSerializer(serializers.ModelSerializer):
+    is_online = serializers.SerializerMethodField()
+    last_seen = serializers.SerializerMethodField()
+
+    def get_is_online(self, obj):
+        """
+        Returns True if user has active cache key in format "user_{user.id}_online"
+        """
+        user_cache_key = f"user_{obj.id}_online"
+        if r.exists(user_cache_key):
+            return True
+        return False
+
+    def get_last_seen(self, obj):
+        """
+        If user is online there isn't needs to return his last seen time just return None.
+        If user is not online return his last seen date.
+        """
+
+        is_online = self.get_is_online(obj)
+
+        if not is_online:
+            return obj.last_seen
+
+        return None
+
     class Meta:
         model = CustomUser
-        fields = ["id", "username", "avatar"]
+        fields = ["id", "username", "avatar", "is_online", "last_seen"]
 
 
 class FriendshipSerializer(serializers.ModelSerializer):
