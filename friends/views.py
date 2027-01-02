@@ -1,5 +1,5 @@
 # Create your views here.
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, Value, When
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
@@ -7,6 +7,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from config.redis_client import r
 from friends.exceptions import InvalidFriendRequestStatus
 from friends.models import FriendRequest, Friendship
 from friends.serializers import FriendRequestCreateSerializer, FriendRequestListSerializer, FriendshipSerializer
@@ -171,8 +172,32 @@ class FriendshipViewSet(
     serializer_class = FriendshipSerializer
 
     def get_queryset(self):
-        return (
-            Friendship.objects.filter(Q(user_1=self.request.user) | Q(user_2=self.request.user))
-            .select_related("user_1", "user_2")
-            .order_by("-created_at")
+        queryset = Friendship.objects.filter(Q(user_1=self.request.user) | Q(user_2=self.request.user)).select_related(
+            "user_1", "user_2"
         )
+
+        # Taking all user's friends ids
+        friends_ids = [
+            user_1 if self.request.user == user_2 else user_2
+            for user_1, user_2 in queryset.values_list("user_1_id", "user_2_id")
+        ]
+        print(friends_ids)
+
+        # Creating list where online friend = 1 and offline = 0
+        pipe = r.pipeline()
+        for friend_id in friends_ids:
+            pipe.exists(f"user_{friend_id}_online")
+        results = pipe.execute()
+        print(results)
+
+        # All user's friends who are online
+        online_ids = [friend_id for friend_id, online in zip(friends_ids, results) if online == 1]
+
+        # Endpoint returns user's friends who are online at first above of friends who are offline
+        return queryset.annotate(
+            friend_online=Case(
+                When(Q(user_1_id__in=online_ids) | Q(user_2_id__in=online_ids), then=Value(1)),
+                default=Value(0),
+                output_field=IntegerField(),
+            )
+        ).order_by("-friend_online", "-created_at", "-id")

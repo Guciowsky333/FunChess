@@ -2,6 +2,7 @@ import pytest
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from config.redis_client import r
 from friends.models import FriendRequest, Friendship
 
 # Tests for /api/friends/friend-requests/ endpoint
@@ -264,7 +265,7 @@ class TestFriendshipViewSet:
         assert response.status_code == status.HTTP_200_OK
         assert response.data["count"] == 2
 
-        # First should be the older one so 'test_friendship_older'
+        # First should be the older one so 'test_friendship_newer'
         assert response.data["results"][0]["id"] == test_friendship_newer.id
         assert response.data["results"][0]["friend"]["id"] == test_friendship_newer.user_2.id
         assert response.data["results"][0]["friend"]["username"] == test_friendship_newer.user_2.username
@@ -273,6 +274,29 @@ class TestFriendshipViewSet:
         assert response.data["results"][1]["id"] == test_friendship_older.id
         assert response.data["results"][1]["friend"]["id"] == test_friendship_older.user_2.id
         assert response.data["results"][1]["friend"]["username"] == test_friendship_older.user_2.username
+
+    def test_list_friends_online_first(self, test_friendship_older, test_friendship_newer, test_user_1):
+        """
+        Our endpoint should always return user's friends who are online at first.In this case we manually
+        create cache_key for user's friend in test_friendship_older (This simulates that this user in online right now)
+        so test_friendship_older should be first even though it is older than test_friendship_newer.
+        """
+
+        self.client.force_authenticate(test_user_1)
+
+        # Creates cache key for friend in test_friendship_older
+        friend_cache = f"user_{test_friendship_older.user_2.id}_online"
+        r.sadd(friend_cache, "test_channel_name")
+
+        response = self.client.get(self.url)
+        assert response.status_code == status.HTTP_200_OK
+
+        # Now test_friendship_older should be first because friend inside this friendship is online right now
+        assert response.data["results"][0]["id"] == test_friendship_older.id
+        assert r.exists(friend_cache)
+
+        # And second should be test_friendship_newer because friend inside this friendship is offline
+        assert response.data["results"][1]["id"] == test_friendship_newer.id
 
     def test_list_friends_unauthenticated(self):
         self.client.force_authenticate(None)
